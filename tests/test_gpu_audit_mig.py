@@ -327,8 +327,9 @@ def test_non_divisible_radix_and_exact_half_bias_awq(exit_name):
         pytest.importorskip("cuda.tile")
     import numpy as np
     import intentdsl as I
-    from intentdsl.group7_cpu import radix_pass_rows
-    from intentdsl.group7_dsa import awq_int4_gemm, depthwise_conv2d
+    from intentdsl.indexing import radix_pass_rows
+    from intentdsl.linalg import depthwise_conv2d
+    from intentdsl.quantization import awq_int4_gemm
 
     device = torch.device("cuda", torch.cuda.current_device())
     gen = torch.Generator(device=device).manual_seed(17)

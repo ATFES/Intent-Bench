@@ -124,6 +124,18 @@ and allocates; compile builds; launch includes all required kernels. See
 [mutable CPU](examples/custom.py) and [GPU composition](examples/custom_softmax.py) examples.
 Run the Python callable example with `intent-bench run examples/custom.py:bench --impl mine --scope host_call`.
 
+When extending the suite, query registration locations and exit joins via `compilerinfra-agent` and follow the four single-point growth rules (full specification in [compilerinfra doc/bench.md](https://github.com/Tianchen-ai/compilerinfra/blob/main/doc/bench.md); numerical verdict entry above and in [docs/numerics.md](docs/numerics.md)):
+
+```sh
+compilerinfra-agent --workspace ../compilerinfra/projects/intentdsl bench-list '{"exit": "triton"}'
+compilerinfra-agent --workspace ../compilerinfra/projects/intentdsl bench-describe <workload>
+```
+
+- **New exit**: edit only `exits/<exit>/` in the product repository (declaring `device_kind`).
+- **New device**: edit only `compilerinfra/bench/compilerinfra_bench/devices/<kind>.py` in the skeleton.
+- **New reference implementation**: edit only `src/intent_bench/providers/<lib>.py` in this repository.
+- **New workload**: export the author program from `intentdsl.examples`, and edit only `src/intent_bench/workloads/<domain>.py` in this repository (no batch-named files such as `group8`).
+
 ## Experiments and plugins
 
 experiment paper --protocol protocol.json consumes a name and complete RunRequest records
