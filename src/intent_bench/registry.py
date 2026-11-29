@@ -10,13 +10,19 @@ from compilerinfra_bench import SuiteRegistry
 
 from . import catalog as corpus_catalog
 from . import workloads as workloads_pkg
-from .exits import _BASELINE_DEVICE_KINDS
+from .exits import _BASELINE_DEVICE_KINDS, override_product_exits
 from .loading import load
 
 
-@cache
-def workloads() -> SuiteRegistry:
+def build_registry(exits=None) -> SuiteRegistry:
     suite = SuiteRegistry(loader=load, baseline_device_kinds=_BASELINE_DEVICE_KINDS)
+    if exits is not None:
+        with override_product_exits(exits):
+            return _populate(suite)
+    return _populate(suite)
+
+
+def _populate(suite: SuiteRegistry) -> SuiteRegistry:
     corpus_catalog.register(suite)
     for mod_info in sorted(pkgutil.iter_modules(workloads_pkg.__path__), key=lambda m: m.name):
         if mod_info.name.startswith("_"):
@@ -26,3 +32,8 @@ def workloads() -> SuiteRegistry:
         if callable(reg_fn):
             reg_fn(suite)
     return suite
+
+
+@cache
+def workloads() -> SuiteRegistry:
+    return build_registry()

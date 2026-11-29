@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from functools import cache
 
-from compilerinfra_bench import ExitSpec, discover_product_exits, resolve_device_for_kind
+from compilerinfra_bench import ExitSpec, discover_product_exits, parse_exits_mapping, resolve_device_for_kind
 
 from .model import EnvironmentUnavailable
+
+_OVERRIDE_EXITS: dict[str, ExitSpec] | None = None
 
 _BASELINE_DEVICE_KINDS: dict[str, str] = {
     "ggml": "cpu",
@@ -27,8 +30,26 @@ def _default_product_exits() -> dict[str, ExitSpec]:
     return discover_product_exits("intentdsl", library_env="INTENTDSL_LIBRARY")
 
 
+@contextmanager
+def override_product_exits(raw_exits):
+    """Temporarily bind an explicit product exit map during SuiteRegistry construction."""
+    global _OVERRIDE_EXITS
+    prev = _OVERRIDE_EXITS
+    _OVERRIDE_EXITS = (
+        dict(raw_exits)
+        if raw_exits and all(isinstance(v, ExitSpec) for v in raw_exits.values())
+        else parse_exits_mapping(raw_exits, origin="compilerinfra-agent")
+    )
+    try:
+        yield _OVERRIDE_EXITS
+    finally:
+        _OVERRIDE_EXITS = prev
+
+
 def product_exits(env=None) -> dict[str, ExitSpec]:
     """Return declared IntentDSL V2 exits, respecting candidate library/configuration when provided."""
+    if _OVERRIDE_EXITS is not None and env is None:
+        return _OVERRIDE_EXITS
     if env is not None:
         ci_opts = env.options.get("compilerinfra", {})
         lib = ci_opts.get("library")

@@ -183,8 +183,7 @@ def _parse_ir_permissions(ir_text: str) -> list[str]:
 
 def extract_v2_permissions(kernel, call, args, backend: str) -> dict:
     """Read active numerical permissions and citations from artifact receipt or parsed IR."""
-    artifact = getattr(call, "artifact", None)
-    receipt = getattr(artifact, "receipt", None)
+    receipt = getattr(call, "receipt", None) or getattr(getattr(call, "artifact", None), "receipt", None)
     if isinstance(receipt, dict):
         for key in ("numerical_permissions", "permissions", "effective_permissions"):
             if isinstance(receipt.get(key), dict):
