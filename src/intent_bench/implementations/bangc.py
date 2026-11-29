@@ -1,5 +1,5 @@
 """MLU operator timing over a product-owned queue and prepared calls."""
-import ctypes as C
+from compilerinfra_bench import cnrt_timer
 from ..model import PreparedCall
 from .outputs import native_result
 
@@ -15,35 +15,18 @@ def prepare_sequence(sequence, outputs, *, environment, reset=None, close=None, 
         finally:
             if close is not None:
                 close()
-    def measure(settings):
-        runtime = queue.runtime
-        notifiers = []
-        try:
-            for _ in range(2):
-                notifier = C.c_void_p()
-                runtime.invoke("cnrtNotifierCreate", C.byref(notifier))
-                notifiers.append(notifier)
-            for _ in range(settings.warmup):
-                restore()
-                sequence.launch()
-            times = []
-            for _ in range(settings.samples):
-                restore()
-                runtime.invoke("cnrtPlaceNotifier", notifiers[0], queue.handle)
-                sequence.enqueue(queue)
-                runtime.invoke("cnrtPlaceNotifier", notifiers[1], queue.handle)
-                queue.synchronize()
-                elapsed = C.c_float()
-                runtime.invoke("cnrtNotifierDuration", *notifiers, C.byref(elapsed))
-                times.append(elapsed.value*1e-3)
-            return times
-        finally:
-            for notifier in notifiers:
-                runtime.invoke("cnrtNotifierDestroy", notifier)
-    return PreparedCall(sequence.launch, lambda:native_result(outputs), reset=restore,
-                        compile=sequence.compile, close=release, native_measure=measure,
-                        device=f"mlu:{queue.device}", timing="cnrt_notifier", owners=(sequence, owners),
-                        metadata={"execution":"local_jit", "scope_note":"Complete authored sequence; transfers and state restoration excluded"})
+    return PreparedCall(
+        sequence.launch,
+        lambda: native_result(outputs),
+        reset=restore,
+        compile=sequence.compile,
+        close=release,
+        native_measure=lambda settings: cnrt_timer(lambda: sequence.enqueue(queue), queue, settings, reset=restore),
+        device=f"mlu:{queue.device}",
+        timing="cnrt_notifier",
+        owners=(sequence, owners),
+        metadata={"execution": "local_jit", "scope_note": "Complete authored sequence; transfers and state restoration excluded"},
+    )
 
 
 def prepare_program(context, program, arguments=None, *, mutable_positions=(), result=None):

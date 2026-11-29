@@ -4,6 +4,8 @@ The registered programs each submit one complete call. Kernel definitions,
 constexprs and multi-kernel composition remain in intent.examples; this module
 only binds comparison implementations and observes their declared outputs.
 """
+from compilerinfra_bench import attach_device_call, cnrt_timer, map_leaves, sample_timer
+
 from ..model import Case, EnvironmentUnavailable, Implementation, PreparedCall, Workload
 from .author_inputs import Definition as _Definition, inputs as author_inputs, invoke as invoke_author
 
@@ -76,16 +78,6 @@ def backends():
     return tuple(json.loads(root.joinpath("targets").joinpath("components.json").read_text(encoding="utf-8")))
 
 
-def _tree(value, leaf):
-    if isinstance(value, tuple):
-        return tuple(_tree(item, leaf) for item in value)
-    if isinstance(value, list):
-        return [_tree(item, leaf) for item in value]
-    if isinstance(value, dict):
-        return {key: _tree(item, leaf) for key, item in value.items()}
-    return leaf(value)
-
-
 def _capture_results(value, getter, bindings):
     if isinstance(value, (tuple, list)):
         for index, item in enumerate(value):
@@ -142,8 +134,8 @@ def _intent(name, backend, values, env):
         from intent.examples.programs.inputs import Array
         # Author returns can include original InOut arrays alongside Out values.
         # Resolve those arrays to the same resident buffers already bound above.
-        output = _tree(output, lambda value: context.buffers.input(value, element=value.dtype)
-                       if isinstance(value, Array) else value)
+        output = map_leaves(output, lambda value: context.buffers.input(value, element=value.dtype)
+                            if isinstance(value, Array) else value)
         restore = tuple(context.buffers.resetters.values())
         metadata = {"author_program": name, "input_profile": "installed author program",
                     "compiler_artifacts": [str(a.cache_directory) for a in context.artifacts]}
@@ -198,7 +190,6 @@ def _q4_reference(values, env, implementation):
             if implementation == "aten:source":
                 import torch
                 from ..references.aten_rows import q4_projection
-                from ..implementations.prepared import attach_device_timer
                 from ..corpus._common.measurement import functional_launch
                 device = _device(env, implementation)
                 if device.startswith("mlu"):
@@ -207,7 +198,7 @@ def _q4_reference(values, env, implementation):
                 call = functional_launch(lambda: q4_projection(*args))
                 call.device = device
                 call.metadata["library"] = "ATen Q4_K dot including Q8_K activation quantization"
-                self.invocation = attach_device_timer(call)
+                self.invocation = attach_device_call(call)
             elif implementation == "ggml":
                 from dataclasses import replace
                 from ..implementations.native_libraries import ggml
@@ -330,11 +321,10 @@ def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz
                 return self.bind(call, arguments, mutable)
             if name == "histogram" and implementation == "aten:source":
                 from ..references.aten_rows import histogram
-                from ..implementations.prepared import attach_device_timer
                 call = functional_launch(lambda: histogram(arguments[0], 256))
                 call.device = device
                 call.metadata["library"] = "ATen integer histogram with excluded bin"
-                return self.bind(attach_device_timer(call), arguments, mutable)
+                return self.bind(attach_device_call(call), arguments, mutable)
             if name == "histogram":
                 from ..implementations.cub import histogram
                 return self.bind(histogram(arguments[0], env), arguments, mutable)
@@ -344,7 +334,6 @@ def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz
                     return self.bind(prepare(arguments, env), arguments, mutable)
                 from types import SimpleNamespace
                 from ..corpus.cpu.baselines.mojo.modular.normalization.layer_norm.layer_norm_runtime import prepare
-                from ..implementations.native_sampling import sample_timer
                 native = prepare(SimpleNamespace(workers=env.threads, executable=env.options.get("mojo")),
                                  *arguments)
                 metadata = {"library": "MAX rowwise LayerNorm moments",
@@ -428,13 +417,11 @@ def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz
             else:
                 raise NotImplementedError(name)
             call = functional_launch(function)
-            if device == "cpu" and implementation == "aten:source":
-                from ..implementations.prepared import attach_device_timer
-                call = attach_device_timer(call)
             call.device = device
             call.owners = arguments
+            if device == "cpu" and implementation == "aten:source":
+                call = attach_device_call(call)
             if device.startswith("mlu:"):
-                from ..implementations.mlu_rows import timer
                 import torch_mlu
                 stream = torch.mlu.current_stream(device)
                 if (name == "batched_gemm" and implementation == "torch" and
@@ -444,7 +431,7 @@ def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz
                         "Native MLU370 BF16 bmm flushes subnormal inputs and products. "
                         "This matches the author-unspecified BF16 dot and explicit FTZ. "
                         "Explicit IEEE or FP32-product is a separate contract.")
-                call.native_measure = lambda settings: timer(call.launch, stream, settings)
+                call.native_measure = lambda settings: cnrt_timer(call.launch, stream, settings)
                 call.synchronize = stream.synchronize
                 call.timing = "cnrt_notifier"
             call.metadata["library"] = source
@@ -455,22 +442,20 @@ def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz
     if context.invocation is None:
         raise ValueError("author program did not submit its complete call")
     if device.startswith("mlu:") and implementation in {"torch", "aten:source"} and not context.invocation.native_measure:
-        from ..implementations.mlu_rows import timer
         stream = torch.mlu.current_stream(device)
         call = context.invocation
         call.synchronize = stream.synchronize
-        call.native_measure = lambda settings: timer(call.launch, stream, settings, call.reset)
+        call.native_measure = lambda settings: cnrt_timer(call.launch, stream, settings, call.reset)
         call.timing = "cnrt_notifier"
     if implementation == "aten:source" and device == "cpu":
-        from ..implementations.prepared import attach_device_timer
-        attach_device_timer(context.invocation)
+        attach_device_call(context.invocation)
     context.invocation.metadata.update(author_program=name, input_profile="installed author program")
     from dataclasses import replace
     def observe(value):
         if isinstance(value, Array):
             return buffers[id(value)]
         return results[id(value)]() if id(value) in results else value
-    return replace(context.invocation, result=lambda: _tree(output, observe))
+    return replace(context.invocation, result=lambda: map_leaves(output, observe))
 
 
 def register(suite):

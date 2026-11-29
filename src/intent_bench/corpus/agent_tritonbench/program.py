@@ -20,7 +20,7 @@ from triton.runtime.errors import OutOfResources, PTXASError
 from triton.runtime.jit import JITFunction
 from torch.utils._python_dispatch import _disable_current_modes
 
-from intent_bench.measurement import measure
+from compilerinfra_bench import measure_call as measure
 from intent_bench.model import Measurement, PreparedCall
 from intent_bench.corpus._common.loading import load_module
 from intent_bench.corpus._common.measurement import CUTILE_TUNING_LAUNCH_TIMEOUT_SECONDS

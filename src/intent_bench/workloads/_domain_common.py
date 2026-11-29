@@ -5,8 +5,9 @@ from __future__ import annotations
 from functools import partial
 import numpy as np
 
+from compilerinfra_bench import attach_device_call, transfer_to_device
+
 from ..exits import resolve_backend_device, v2_implementation_names
-from ..implementations.prepared import attach_device_timer
 from ..implementations.v2_program import bind as bind_v2
 from ..model import Implementation, Workload
 
@@ -28,10 +29,9 @@ def f16_tensor(rng, shape, scale=1.0):
 def transfer_tensors(args, device):
     import torch
 
-    if device.startswith("mlu:"):
-        import torch_mlu  # noqa: F401
+    moved = transfer_to_device(args, device)
     return tuple(
-        x.to(device).contiguous() if isinstance(x, torch.Tensor) else x for x in args
+        x.contiguous() if isinstance(x, torch.Tensor) else x for x in moved
     )
 
 
@@ -73,7 +73,7 @@ def build_group7_workload(
         if impl.startswith("intent-v2:"):
             backend = impl.partition(":")[2]
             return bind_v2(name, backend, transfer_tensors(data, device), env, device)
-        return attach_device_timer(prepare_baseline_fn(name, impl, case, data, env, device))
+        return attach_device_call(prepare_baseline_fn(name, impl, case, data, env, device))
 
     impls = {
         impl: Implementation(impl, partial(prepare, impl))

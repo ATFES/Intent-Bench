@@ -47,10 +47,5 @@ def native_device(context):
     call=PreparedCall(launch,lambda:outputs,device=device,
                       tolerance=(None,None,None),
                       metadata={"library":"ATen native_layer_norm_backward, FP32 computation and all BF16 conversions timed"})
-    if device.startswith("mlu:"):
-        from intent_bench.implementations.mlu_rows import timer
-        queue=torch.mlu.current_stream(device)
-        call.native_measure=lambda settings:timer(launch,queue,settings)
-        call.synchronize=queue.synchronize
-        call.timing="cnrt_notifier"
-    return call
+    from compilerinfra_bench import attach_device_call
+    return attach_device_call(call)

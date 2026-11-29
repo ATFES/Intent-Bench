@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from compilerinfra_bench import DeviceBusyError, registered_timing_methods
+
 
 class BenchError(RuntimeError):
     status = "execution_failed"
@@ -21,7 +23,7 @@ class ImplementationMissing(BenchError):
     status = "implementation_missing"
 
 
-class DeviceBusy(BenchError):
+class DeviceBusy(BenchError, DeviceBusyError):
     status = "skipped_busy"
 
 
@@ -72,7 +74,7 @@ class Measurement:
             raise ValueError("cache must be flush or warm")
         if self.throughput not in {None, "tflops", "gbps"}:
             raise ValueError("throughput must be tflops or gbps")
-        if self.method not in {"auto", "host", "cuda_event", "cuda_graph", "native"}:
+        if self.method not in registered_timing_methods():
             raise ValueError(f"unknown timing method: {self.method}")
         if self.scope not in {"operator", "host_call"}:
             raise ValueError("scope must be operator or host_call")

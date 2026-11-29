@@ -2,7 +2,14 @@
 from functools import partial
 import re
 
-from compilerinfra_bench import SentinelGuard, seed_sentinel
+from compilerinfra_bench import (
+    SentinelGuard,
+    attach_device_call,
+    find_device_adapter,
+    seed_sentinel,
+    transfer_to_device,
+    transfer_to_host,
+)
 
 from ..exits import resolve_backend_device, v2_exit_names
 from ..model import Implementation, PreparedCall
@@ -53,15 +60,11 @@ def registrations(name):
 def prepare(name, backend, case, values, env):
     device = resolve_backend_device(env, backend, is_v2_exit=True)
     if name in CATALOG:
-        args = values.arguments
-        if device != "cpu":
-            if device.startswith("mlu:"):
-                import torch_mlu
-            args = tuple(v.to(device) for v in args)
+        args = tuple(transfer_to_device(values.arguments, device))
         call = bind(name, backend, args, env, device)
-        if device.startswith("cuda:"):
+        if device != "cpu":
             result = call.result
-            call.result = lambda: result().cpu()
+            call.result = lambda: transfer_to_host(result(), device)
         return call
     args = author_arguments(values, device)
     if name == "moe_alignment":
@@ -130,34 +133,28 @@ def author_arguments(values, device):
     from intent.examples.programs.inputs import Array
 
     if device == "cpu":
-        args = [x.to_numpy() if isinstance(x, Array) else x for x in values["arguments"]]
-    else:
-        import torch
+        return [x.to_numpy() if isinstance(x, Array) else x for x in values["arguments"]]
+    import torch
 
-        if device.startswith("mlu:"):
-            import torch_mlu
-        dtypes = {
-            "f16": torch.float16,
-            "bf16": torch.bfloat16,
-            "f32": torch.float32,
-            "i32": torch.int32,
-            "i64": torch.int64,
-            "i8": torch.int8,
-            "u8": torch.uint8,
-        }
-        if any(isinstance(x, Array) and x.dtype == "f8e4m3fn" for x in values["arguments"]):
-            dtypes["f8e4m3fn"] = torch.float8_e4m3fn
+    dtypes = {
+        "f16": torch.float16,
+        "bf16": torch.bfloat16,
+        "f32": torch.float32,
+        "i32": torch.int32,
+        "i64": torch.int64,
+        "i8": torch.int8,
+        "u8": torch.uint8,
+    }
+    if any(isinstance(x, Array) and x.dtype == "f8e4m3fn" for x in values["arguments"]):
+        dtypes["f8e4m3fn"] = torch.float8_e4m3fn
 
-        def transfer(x):
-            if not isinstance(x, Array):
-                return x
-            if device.startswith("mlu") and x.dtype == "f8e4m3fn":
-                raw = torch.frombuffer(x.data, dtype=torch.uint8).reshape(x.shape).to(device)
-                return raw.view(dtypes[x.dtype])
-            return torch.frombuffer(x.data, dtype=dtypes[x.dtype]).reshape(x.shape).to(device)
+    def transfer(x):
+        if not isinstance(x, Array):
+            return x
+        cpu_tensor = torch.frombuffer(x.data, dtype=dtypes[x.dtype]).reshape(x.shape)
+        return transfer_to_device(cpu_tensor, device)
 
-        args = [transfer(x) for x in values["arguments"]]
-    return args
+    return [transfer(x) for x in values["arguments"]]
 
 
 def _parse_ir_permissions(ir_text: str) -> list[str]:
@@ -253,7 +250,8 @@ def _try_allocate_sentinel_outputs(kernel, args, device: str, guard: SentinelGua
     outs = [a for a in kernel.args if a["direction"] == "Out"]
     if not outs:
         return None
-    if str(device).startswith("mlu") and any(o["dtype"] == "f8e4m3fn" for o in outs):
+    adapter = find_device_adapter(device)
+    if adapter is not None and any(not adapter.supports_prebound_dtype(o["dtype"]) for o in outs):
         return None
     non_outs = [a for a in kernel.args if a["direction"] != "Out"]
     if len(non_outs) != len(args):
@@ -393,30 +391,4 @@ def bind_definition(
         sentinel_guard=guard,
         permissions=lambda: extract_v2_permissions(kernel, call, args, backend),
     )
-    if device == "cpu":
-        from .native_sampling import sample_timer
-        from .native_sequence import NativeSequence
-
-        timer = None
-
-        def measure(settings):
-            nonlocal timer
-            if timer is None:
-                timer = NativeSequence((call,))
-            return sample_timer(timer, settings, reset if original else (lambda: None), metadata=metadata)
-
-        prepared.native_measure = measure
-        prepared.close = lambda: timer and timer.close()
-        prepared.timing = "cpu_native_monotonic"
-    elif device.startswith("mlu:"):
-        from .mlu_rows import timer
-        import torch
-
-        stream = torch.mlu.current_stream(device)
-        prepared.synchronize = stream.synchronize
-        prepared.native_measure = lambda settings: timer(execute, stream, settings, reset if original else None)
-        prepared.timing = "cnrt_notifier"
-        from ..workloads.programs import _tree
-
-        prepared.result = lambda: _tree(call.result(), lambda v: v.cpu())
-    return prepared
+    return attach_device_call(prepared, native_source=call, reset=reset if original else None)

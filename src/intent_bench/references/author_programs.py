@@ -127,8 +127,8 @@ def prepare(name, implementation, arguments, environment):
     call = functional_launch(run)
     call.device = str(x.device)
     if implementation == "aten:source" and call.device == "cpu":
-        from ..implementations.prepared import attach_device_timer
-        call = attach_device_timer(call)
+        from compilerinfra_bench import attach_device_call
+        call = attach_device_call(call)
     call.owners = arguments
     call.metadata.update(library=library, note=note)
     return call

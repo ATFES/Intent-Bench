@@ -46,7 +46,7 @@ def cpu_workload(row,factory):
             from .corpus import PROJECT_ROOT
             prepare=load(str(PROJECT_ROOT/data.reference)+':prepare')
             call=prepare(SimpleNamespace(workers=env.threads,executable=env.options.get('mojo')), *data.arguments)
-            from .implementations.native_sampling import sample_timer
+            from compilerinfra_bench import sample_timer
             metadata={'reference_source':data.reference}
             return PreparedCall(call.launch,call.result,
                 native_measure=lambda settings:sample_timer(call,settings,lambda:None,metadata=metadata),

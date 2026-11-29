@@ -3,9 +3,10 @@ from pathlib import Path
 from types import SimpleNamespace
 import torch
 
+from compilerinfra_bench import sample_timer
+
 from ..model import PreparedCall, ImplementationMissing
 from ..corpus.cpu.baselines.mojo.source import prepare_source,view,scalar
-from .native_sampling import sample_timer
 
 
 def bind(entry,tensors,scalars,outputs,env):

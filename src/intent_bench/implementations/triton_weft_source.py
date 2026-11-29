@@ -8,9 +8,10 @@ import tempfile
 
 import numpy as np
 
+from compilerinfra_bench import sample_timer
+
 from ..loading import load
 from ..model import PreparedCall
-from .native_sampling import sample_timer
 
 
 class View(ct.Structure):

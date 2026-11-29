@@ -10,17 +10,26 @@ from typing import Any, Sequence
 
 import numpy as np
 from compilerinfra_bench import (
+    compare_latency,
+    device_window,
     evaluate_outputs,
+    execute_timed_stages,
+    find_device_adapter,
     fp64_execution,
     promote_fp64,
+    reset_call,
     run_dual_oracle,
     summarize_size_scaling,
+    synchronize_call,
 )
 
-from .comparison import compare_latency
-from .measurement import device_window, measure, reset, synchronize
 from .model import Case, DeviceBusy, Environment, Implementation, Measurement, Result, Workload
+from .output import output_root
 from .trees import clone
+
+
+def _lock_dir(env: Environment | None = None):
+    return output_root(env.output_root if env is not None else None) / "work" / "locks"
 
 
 def execute_dual_oracle(
@@ -37,10 +46,10 @@ def execute_dual_oracle(
             reference_call = workload.oracle.prepare(case, clone(inputs), env)
             if reference_call.compile:
                 reference_call.compile()
-            with device_window(reference_call.device):
-                reset(reference_call)
+            with device_window(reference_call.device, lock_dir=_lock_dir(env), busy_error=DeviceBusy):
+                reset_call(reference_call)
                 reference_call.launch()
-                synchronize(reference_call)
+                synchronize_call(reference_call)
                 expected = clone(reference_call.result())
             oracle_spec = reference_call.tolerance
         finally:
@@ -57,10 +66,10 @@ def execute_dual_oracle(
                 fp64_call = workload.oracle.prepare(case, promoted_inputs, target_env)
                 if fp64_call.compile:
                     fp64_call.compile()
-                with device_window(fp64_call.device):
-                    reset(fp64_call)
+                with device_window(fp64_call.device, lock_dir=_lock_dir(target_env), busy_error=DeviceBusy):
+                    reset_call(fp64_call)
                     fp64_call.launch()
-                    synchronize(fp64_call)
+                    synchronize_call(fp64_call)
                     return fp64_call.result()
             finally:
                 if fp64_call is not None and fp64_call.close:
@@ -259,44 +268,28 @@ def benchmark(
                 row.device = call.device
                 row.metadata.update(call.metadata)
                 row.metadata["measurement_contract"] = "operator-v1" if settings.scope == "operator" else "host-call-v1"
-                if call.device.startswith("cuda"):
-                    import torch
-
-                    device = torch.cuda.get_device_properties(call.device)
-                    row.metadata.update(
-                        device_name=device.name,
-                        compute_capability=[device.major, device.minor],
-                        torch_version=torch.__version__,
-                    )
+                adapter = find_device_adapter(call.device)
+                if adapter is not None:
+                    row.metadata.update(adapter.describe_device(call.device))
                 if settings.scope not in call.scopes:
                     raise ValueError("implementation does not support the selected call scope")
-                row.stage = "native_compile"
-                if observer:
-                    observer(row)
-                started = time.perf_counter()
-                if call.compile is not None:
-                    call.compile()
-                if call.compile is not None:
-                    row.stages_seconds["native_compile"] = time.perf_counter() - started
-                elif "native_compile_seconds" in call.metadata:
-                    row.stages_seconds["native_compile"] = call.metadata["native_compile_seconds"]
-                with device_window(call.device):
-                    row.stage = "first_call"
+
+                def _on_stage(stage_name: str) -> None:
+                    row.stage = stage_name
                     if observer:
                         observer(row)
-                    reset(call)
-                    started = time.perf_counter()
-                    call.launch()
-                    synchronize(call)
-                    row.stages_seconds["first_call"] = time.perf_counter() - started
+
+                with execute_timed_stages(
+                    call,
+                    settings,
+                    lock_dir=_lock_dir(env),
+                    busy_error=DeviceBusy,
+                    on_stage=_on_stage,
+                ) as (timed_stages, samples, method_name):
+                    row.stages_seconds.update(timed_stages)
                     if settings.enabled:
-                        row.stage = "measurement"
-                        if observer:
-                            observer(row)
-                        samples, row.method = measure(call, settings)
+                        row.method = method_name
                         row.metadata.update(call.metadata)
-                        if not samples or any(not math.isfinite(x) or x <= 0 for x in samples):
-                            raise ValueError("timer must return nonempty finite positive samples in milliseconds")
                         row.samples_ms = [float(x) for x in samples]
                         row.median_ms = float(np.median(samples))
                         row.iqr_ms = float(np.percentile(samples, 75) - np.percentile(samples, 25))

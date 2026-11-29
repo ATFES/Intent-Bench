@@ -62,7 +62,7 @@ def prepare(name, case, inputs, env):
     def result():return tuple(outputs) if name=="adamw" else outputs[0]
     metadata = {"artifact": str(build), "baseline": "independent Mojo", "workers": 1}
     def measure(settings):
-        from .native_sampling import sample_native_call
+        from compilerinfra_bench import sample_native_call
         return sample_native_call(
             lambda: timer.bench_time(native.bench_run, op, ptrs, shapes, 1),
             settings, lambda: None, metadata=metadata,

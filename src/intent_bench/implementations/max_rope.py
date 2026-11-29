@@ -3,8 +3,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import ctypes as C
 
+from compilerinfra_bench import sample_timer
+
 from ..model import PreparedCall
-from .native_sampling import sample_timer
 
 
 def prepare(arguments, environment):

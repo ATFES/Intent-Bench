@@ -59,11 +59,11 @@ def test_cross_scope_comparison_not_merged(tmp_path):
 
 
 def test_gpu_graph_refuses_to_change_device_or_timing_method():
-    from intent_bench.measurement import measure
+    from compilerinfra_bench import measure_call
     call=PreparedCall(lambda:None,lambda:None,reset=lambda:None,device="cpu")
     import pytest
     with pytest.raises(ValueError,match="requires a CUDA"):
-        measure(call,Measurement("cuda_graph",1,0))
+        measure_call(call,Measurement("cuda_graph",1,0))
 
 
 def test_check_only_does_not_call_a_timer():
@@ -94,7 +94,7 @@ def test_host_scope_uses_the_host_entry():
 
 
 def test_latency_comparison_uses_dispersion_within_and_between_rounds():
-    from intent_bench.comparison import compare_latency
+    from compilerinfra_bench import compare_latency
 
     assert compare_latency([([10] * 5, [12] * 5)]).classification == "faster"
     assert compare_latency([([8, 9, 10, 13, 16], [12] * 5)]).classification == "tie"

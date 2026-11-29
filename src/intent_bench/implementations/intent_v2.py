@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from functools import partial
-import numpy as np
+
+from compilerinfra_bench import transfer_to_device, transfer_to_host
 
 from ..exits import resolve_backend_device, v2_exit_names
 from ..model import Implementation
@@ -14,21 +15,10 @@ def prepare(definition, args, env, backend="triton"):
     device = resolve_backend_device(env, backend, is_v2_exit=True)
     target = env.options.get("compilerinfra", {})
     if device == "cpu":
-        bound_args = tuple(
-            x.detach().cpu().numpy() if hasattr(x, "detach") else x for x in args
-        )
+        bound_args = tuple(transfer_to_host(args, "cpu", to_numpy=True))
         entry = "prepared_native_sequence"
     else:
-        import torch
-
-        if device.startswith("mlu:"):
-            import torch_mlu  # noqa: F401
-        bound_args = tuple(
-            torch.from_numpy(x).to(device)
-            if isinstance(x, np.ndarray)
-            else (x.to(device) if hasattr(x, "to") else x)
-            for x in args
-        )
+        bound_args = tuple(transfer_to_device(args, device))
         entry = "prepared_launch"
     return bind_definition(
         definition,

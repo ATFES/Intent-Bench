@@ -1,8 +1,9 @@
 from types import SimpleNamespace
 import pytest
 
+from compilerinfra_bench import cuda_event_batch, measure_call as measure
+from compilerinfra_bench.timing import _measure_python
 from intent_bench import Measurement, PreparedCall
-from intent_bench.measurement import _measure_python, measure
 from intent_bench.results import compare, table
 
 
@@ -34,7 +35,12 @@ def test_cuda_reset_and_flush_are_outside_each_event_interval():
     torch = SimpleNamespace(cuda=SimpleNamespace(Event=Event))
     call = PreparedCall(lambda: log.append("run"), lambda: None,
                         reset=lambda: log.append("reset"), synchronize=lambda: log.append("sync"))
-    samples = _measure_python(call, Measurement("cuda_event", 2, 1), lambda: log.append("flush"), torch)
+    samples = _measure_python(
+        call,
+        Measurement("cuda_event", 2, 1),
+        lambda: log.append("flush"),
+        batch_override=lambda count, before: cuda_event_batch(call, count, before, torch),
+    )
     assert samples == [0.25, 0.25]
     assert log == ["reset", "flush", "run", "sync",
                    "reset", "flush", "event", "run", "event",
@@ -55,7 +61,7 @@ def test_native_calibration_stays_in_native_worker():
 
 def test_native_sample_budget_includes_eviction_without_reporting_it(monkeypatch):
     ticks = iter((0, 50_000_000))
-    monkeypatch.setattr("intent_bench.measurement.time.perf_counter_ns", lambda: next(ticks))
+    monkeypatch.setattr("compilerinfra_bench.timing.time.perf_counter_ns", lambda: next(ticks))
     counts = []
     def native(settings):
         counts.append((settings.warmup, settings.samples))

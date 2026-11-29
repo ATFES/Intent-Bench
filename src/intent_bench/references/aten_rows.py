@@ -1,8 +1,9 @@
 """ATen compositions on the requested device, using the catalog's complete inputs."""
 from functools import partial
 
+from compilerinfra_bench import attach_device_call, map_leaves
+
 from ..model import EnvironmentUnavailable, Implementation, PreparedCall
-from ..implementations.prepared import attach_device_timer
 
 
 def ordered_retention(q, k, v, gamma, scale):
@@ -320,10 +321,9 @@ def registrations(name):
             state["output"] = function(*args)
         call = PreparedCall(run, lambda: state["output"], device=device, owners=args,
                             metadata={"library": ("NumPy Philox and ATen RMSNorm" if cpu and name.endswith("dropout_residual_rms_norm") else "ATen composition"), "catalog_workload": name})
-        call = attach_device_timer(call)
+        call = attach_device_call(call)
         if device.startswith("cuda"):
-            from ..workloads.programs import _tree
-            call.result = lambda: _tree(state["output"], lambda x: x.cpu())
+            call.result = lambda: map_leaves(state["output"], lambda x: x.cpu())
         return call
 
     if name in {"softmax", "weighted_rms_norm", "corpus/mojo/layer_norm_backward"} or name.startswith("group7/"):

@@ -91,8 +91,7 @@ def library(root, compiler, onednn=False, dnnl_prefix=None, *, aoti=False, vllm=
 
 def prepare(name, arguments, environment, *, package=None):
     import torch
-    from .native_sampling import sample_timer
-    from .native_sequence import NativeSequence
+    from compilerinfra_bench import NativeSequence, sample_timer
     if environment.device != "cpu":
         raise ValueError("ATen native CPU comparisons require device=cpu")
     if (name == "aoti") != (package is not None):

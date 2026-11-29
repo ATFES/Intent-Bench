@@ -35,10 +35,12 @@ def build(row,entries):
     def prepare(side,target,case,payload,env,entry=None):
         import torch
         torch.set_num_threads(env.threads)
+        from compilerinfra_bench import device_window
         from .corpus import PROJECT_ROOT
         from .implementations.context import Context
         from .corpus._common.measurement import observe_stages
-        from .measurement import device_window
+        from .model import DeviceBusy
+        from .output import output_root
         index=int(env.device.split(':')[-1]) if env.device.startswith('cuda:') else 0
         if side=='intent':
             intent_environment(env)
@@ -57,7 +59,7 @@ def build(row,entries):
             use_cuda = provider in ('triton', 'cutile') and (
                 side != 'oracle' or factory is None or env.device.startswith('cuda'))
             if use_cuda:
-                stack.enter_context(device_window(f'cuda:{index}'))
+                stack.enter_context(device_window(f'cuda:{index}', lock_dir=output_root(env.output_root)/'work'/'locks', busy_error=DeviceBusy))
                 stack.enter_context(torch.cuda.device(index))
             stack.enter_context(torch.random.fork_rng(devices=[index] if use_cuda else []))
             stack.enter_context(observe_stages(observe))
@@ -106,13 +108,12 @@ def build(row,entries):
         impls[name]=Implementation(name,lambda case,seed,env,name=name,entry=entry:
             prepare(name,provider,case,seed,env,entry))
     if entries.get("v2_symbol"):
+        from compilerinfra_bench import transfer_to_device
         from .exits import resolve_backend_device, v2_exit_names
         from .implementations.v2_program import bind
         def v2(case, payload, env, backend):
             device = resolve_backend_device(env, backend, is_v2_exit=True)
-            if device.startswith("mlu:"):
-                import torch_mlu
-            args = [v.to(device) if hasattr(v, "to") else v for v in payload.arguments]
+            args = list(transfer_to_device(payload.arguments, device))
             if adapter := entries.get("v2_arguments"):
                 args = load(adapter)(*args)
             return bind(entries["v2_symbol"], backend, args, env, device)

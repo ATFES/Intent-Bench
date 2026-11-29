@@ -4,6 +4,7 @@ from dataclasses import asdict
 from functools import partial
 import ctypes as C
 import numpy as np
+from compilerinfra_bench import cnrt_timer
 from ..model import Implementation, PreparedCall, EnvironmentUnavailable
 
 NAMES = (
@@ -16,39 +17,6 @@ NAMES = (
 
 def register(name):
     return {k: Implementation(k, partial(prepare, name, k)) for k in NAMES}
-
-
-def timer(launch, stream, settings, reset=None):
-    lib = C.CDLL("libcnrt.so")
-
-    def invoke(name, *args):
-        status = getattr(lib, name)(*args)
-        if status:
-            raise RuntimeError(f"{name}: CNRT status {status}")
-
-    marks = []
-    try:
-        for _ in range(2):
-            ev = C.c_void_p()
-            invoke("cnrtNotifierCreate", C.byref(ev))
-            marks.append(ev)
-        for _ in range(settings.warmup):
-            if reset: reset()
-            launch()
-        samples = []
-        for _ in range(settings.samples):
-            if reset: reset()
-            invoke("cnrtPlaceNotifier", marks[0], C.c_void_p(stream.mlu_stream))
-            launch()
-            invoke("cnrtPlaceNotifier", marks[1], C.c_void_p(stream.mlu_stream))
-            stream.synchronize()
-            us = C.c_float()
-            invoke("cnrtNotifierDuration", *marks, C.byref(us))
-            samples.append(us.value / 1000)
-        return samples
-    finally:
-        for mark in marks:
-            invoke("cnrtNotifierDestroy", mark)
 
 
 def prepare(name, impl, case, inputs, env):
@@ -168,7 +136,7 @@ def prepare(name, impl, case, inputs, env):
         compile=compile,
         close=close,
         synchronize=stream.synchronize,
-        native_measure=lambda s: timer(launch, stream, s),
+        native_measure=lambda s: cnrt_timer(launch, stream, s),
         tuning_report=selection,
         timing="cnrt_notifier",
         device=env.device,
