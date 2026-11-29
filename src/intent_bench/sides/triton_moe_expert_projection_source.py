@@ -3,21 +3,21 @@ from intent_bench.implementations.prepared import checked_call
 import torch
 from intent_bench.corpus._common.loading import load_module
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def inputs():
     from .norm_inputs import Arguments
     (tokens, hidden, output, experts, topk) = (2048, 4096, 14336, 8, 2)
-    x = torch.randn((tokens, hidden), device='cuda', dtype=torch.bfloat16)
-    weight = torch.randn((experts, output, hidden), device='cuda', dtype=torch.bfloat16)
-    ids = torch.stack((torch.arange(tokens, device='cuda') % experts, (torch.arange(tokens, device='cuda') + 1) % experts), dim=1).to(torch.int32)
+    dev = 'cuda' if torch.cuda.is_available() else 'cpu'
+    x = torch.randn((tokens, hidden), device=dev, dtype=torch.bfloat16)
+    weight = torch.randn((experts, output, hidden), device=dev, dtype=torch.bfloat16)
+    ids = torch.stack((torch.arange(tokens, device=dev) % experts, (torch.arange(tokens, device=dev) + 1) % experts), dim=1).to(torch.int32)
     flat=ids.flatten()
     routes=torch.argsort(flat,stable=True).to(torch.int32)
     offsets=torch.cat((flat.new_zeros(1),torch.bincount(flat,minlength=experts).cumsum(0))).int()
     return Arguments((x,offsets,routes,weight))
 
 def prepare(context):
-    x,offsets,routes,weight=context.inputs
+    x,offsets,routes,weight=(t.cuda() for t in context.inputs)
     tokens,hidden=x.shape
     experts,output,_=weight.shape
     topk=routes.numel()//tokens
@@ -46,4 +46,4 @@ def prepare(context):
         source_module.invoke_fused_moe_kernel(x, weight, source_output, routed_weight, ids, sorted_ids, expert_ids, padded, False, topk, config)
     launch()
     source = PreparedCall(launch=launch, result=lambda : source_output, reset=source_output.zero_ if 'grouped' == 'splitk' else None)
-    return checked_call(source, Tolerance(atol=2.5 if 'grouped' == 'splitk' else 0.1, rtol=0.05), cuda_graph=False, owners=locals())
+    return checked_call(source, None, cuda_graph=False, owners=locals())

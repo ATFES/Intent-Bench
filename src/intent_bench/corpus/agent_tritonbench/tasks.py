@@ -12,8 +12,6 @@ import re
 
 import torch
 
-from intent_bench.implementations.context import Tolerance
-
 SUITE_PATH = Path(__file__).with_name("suite.json")
 
 
@@ -196,7 +194,3 @@ def invocation(root: Path, row: dict, task: dict, suite: dict, *, device="cuda")
         bound.apply_defaults()
         return Invocation(captured.args_value, captured.kwargs_value, dict(bound.arguments))
     raise ValueError(f"{row['task']} profile did not call its declared task entry")
-
-
-def tolerance(task: dict, suite: dict) -> Tolerance:
-    return Tolerance(**suite["tolerances"][task["tolerance"]])

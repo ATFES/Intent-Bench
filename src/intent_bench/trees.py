@@ -83,34 +83,3 @@ def to_device(value, device):
             return {key: move(v) for key, v in item.items()}
         return item
     return move(value)
-
-
-def array(value):
-    if hasattr(value, "detach"):
-        value = value.detach().cpu()
-        # NumPy does not understand bf16 or fp8 storage.
-        if str(value.dtype) in {"torch.bfloat16", "torch.float8_e4m3fn", "torch.float8_e5m2"}:
-            value = value.float()
-        return value.numpy()
-    return np.asarray(value)
-
-
-def assert_close(actual, expected, *, atol, rtol):
-    if isinstance(expected, dict):
-        if not isinstance(actual, dict) or actual.keys() != expected.keys():
-            raise AssertionError("output dictionary structure differs")
-        for key in expected:
-            assert_close(actual[key], expected[key], atol=atol, rtol=rtol)
-    elif isinstance(expected, (tuple, list)):
-        if not isinstance(actual, (tuple, list)) or len(actual) != len(expected):
-            raise AssertionError("output sequence structure differs")
-        for a, b in zip(actual, expected, strict=True):
-            assert_close(a, b, atol=atol, rtol=rtol)
-    else:
-        a, b = array(actual), array(expected)
-        if a.shape != b.shape:
-            raise AssertionError(f"output shapes differ: {a.shape} vs {b.shape}")
-        if a.dtype.kind in "biu" and b.dtype.kind in "biu":
-            np.testing.assert_array_equal(a, b)
-        else:
-            np.testing.assert_allclose(a, b, atol=atol, rtol=rtol, equal_nan=False)

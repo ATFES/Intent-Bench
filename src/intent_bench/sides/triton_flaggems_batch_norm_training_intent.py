@@ -4,7 +4,6 @@ import torch
 from intent.examples.kernels.normalization.batch_norm import batch_norm_training as batch_norm_training_kernel
 from intent_bench.corpus._common.measurement import compile_kernel
 from intent_bench.implementations.prepared import intent_call
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, channels, spatial) = (32, 64, 4096)
@@ -23,4 +22,4 @@ def prepare(context):
     generated = intent_call(artifact, arguments, device=str(x.device),
         reset=lambda: (generated_mean.copy_(initial_mean), generated_variance.copy_(initial_variance)),
         observe=lambda output: (*output, generated_mean, generated_variance), host_factory=host_factory)
-    return checked_call(generated, (Tolerance(atol=0.02, rtol=0.01), Tolerance(atol=0.0001, rtol=0.0001), Tolerance(atol=0.0001, rtol=0.0001), Tolerance(atol=0.0001, rtol=0.0001), Tolerance(atol=0.0001, rtol=0.0001)), cuda_graph=True, note='Prepared BatchNorm execution including running-state updates; torch.compile integration is opt-in via host_call.', owners=locals())
+    return checked_call(generated, (None, None, None, None, None), cuda_graph=True, note='Prepared BatchNorm execution including running-state updates; torch.compile integration is opt-in via host_call.', owners=locals())

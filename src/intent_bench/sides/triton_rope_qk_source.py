@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call
 import torch
 from intent_bench.corpus._common.loading import load_module
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, sequence, query_heads, kv_heads, dimension) = (4, 4096, 32, 8, 128)
@@ -26,4 +25,4 @@ def prepare(context):
         state['outputs'] = (q_out, k_out)
     source_launch()
     source = PreparedCall(launch=source_launch, result=lambda : state['outputs'], reset=lambda : (source_query.copy_(query_initial), source_key.copy_(key_initial)))
-    return checked_call(source, (Tolerance(atol=0.002, rtol=0.002), Tolerance(atol=0.002, rtol=0.002)), cuda_graph=False, owners=locals())
+    return checked_call(source, (None, None), cuda_graph=False, owners=locals())

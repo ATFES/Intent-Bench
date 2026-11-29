@@ -100,8 +100,14 @@ def table(results):
                      + (" | throughput" if with_throughput else ""))
         for row in rows:
             lines.append(" | ".join(_cells(row, with_throughput, with_baseline)))
+            verdict = (row.get("metadata") or {}).get("numerical_verdict")
             if row.get("error"):
-                lines.append("  " + row["error"].splitlines()[0][:250])
+                lines.append("  " + row["error"].splitlines()[0][:500])
+            elif verdict and row.get("median_ms") is None and verdict.get("summary"):
+                lines.append("  " + verdict["summary"][:500])
+            scaling = (row.get("metadata") or {}).get("size_scaling")
+            if isinstance(scaling, dict) and scaling.get("flagged"):
+                lines.append("  size_scaling: " + scaling.get("note", ""))
     return "\n".join(lines)
 
 
@@ -157,8 +163,12 @@ def write_html(results, path, *, source=None):
         body = []
         for row in rows:
             cells = _cells(row, with_throughput, with_baseline)
+            verdict = (row.get("metadata") or {}).get("numerical_verdict")
             if row.get("error"):
                 cells[2] = esc(cells[2]) + "<details><summary>Error</summary><pre>" + esc(row["error"]) + "</pre></details>"
+                rendered = [esc(value) if index != 2 else value for index, value in enumerate(cells)]
+            elif verdict and verdict.get("summary"):
+                cells[2] = esc(cells[2]) + "<details><summary>Numerics</summary><pre>" + esc(verdict["summary"]) + "</pre></details>"
                 rendered = [esc(value) if index != 2 else value for index, value in enumerate(cells)]
             else:
                 rendered = [esc(value) for value in cells]

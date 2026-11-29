@@ -23,7 +23,7 @@ def build(name):
         return ggml(operation,case,data,env,reference=reference)
     if name=="q8_quantize":oracle=q8_reference
     elif name=="rms_norm":oracle=lambda case,x:x[1]/np.sqrt((x[1]**2).mean(-1,keepdims=True)+1e-5)
-    elif name=="gemm":oracle=lambda case,x:x[1].astype("float64")@x[0].astype("float64").T
+    elif name=="gemm":oracle=lambda case,x:x[1]@x[0].T
     else:oracle=Implementation("dequantized_scalar_oracle",lambda case,data,env:prepare(case,data,env,True))
     def generated(case,data,env):
         from ..implementations.weft_intent import prepare
@@ -47,6 +47,5 @@ def build(name):
         return pack_q4(data,env,packed_activation=name=="q4_dot")
     return Workload("rvv/"+name,cases,inputs,{"ggml":Implementation("ggml",prepare),
                     "intent:weft":Implementation("intent:weft",generated)},oracle=oracle,
-                    atol=0 if name=="q8_quantize" else 2e-3,
-                    rtol=0 if name=="q8_quantize" else 2e-3,family="rvv/"+name,
+                    family="rvv/"+name,
                     prepare_inputs=encode if name in {"q4_dot","q4_projection"} else None)

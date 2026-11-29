@@ -1,7 +1,6 @@
 from __future__ import annotations
 from intent_bench.implementations.prepared import checked_call
 from intent_bench.corpus._common.loading import load_module
-from intent_bench.implementations.context import Tolerance
 from intent_bench.model import PreparedCall
 
 def prepare(context):
@@ -11,13 +10,13 @@ def prepare(context):
 
     def source_launch():
         source_state['output'] = runtime.layer_norm_backward(x, dy, weight, mean, rstd)
-    return checked_call(PreparedCall(source_launch, lambda : source_state['output']), (Tolerance(atol=0.05), Tolerance(atol=0.125), Tolerance(atol=0.125)), cuda_graph=False, device_type='cpu', note='既有B4096-N4096 bf16 LayerNorm backward；rows partial后接reduce，完整返回dx/dweight/dbias，PyTorch CPU reference同算法。', owners=locals())
+    return checked_call(PreparedCall(source_launch, lambda : source_state['output']), (None, None, None), cuda_graph=False, device_type='cpu', note='既有B4096-N4096 bf16 LayerNorm backward；rows partial后接reduce，完整返回dx/dweight/dbias，PyTorch CPU reference同算法。', owners=locals())
 
 
 def native_cpu(context):
     from intent_bench.implementations.aten_cpu import prepare as aten
     call=aten("layer_norm_backward",context.inputs,context.environment)
-    call.tolerance=(Tolerance(atol=0.05),Tolerance(atol=0.125),Tolerance(atol=0.125))
+    call.tolerance=(None,None,None)
     return call
 
 
@@ -46,7 +45,7 @@ def native_device(context):
             out0=wide_dx,out1=outputs[1],out2=outputs[2])
         outputs[0].copy_(wide_dx)
     call=PreparedCall(launch,lambda:outputs,device=device,
-                      tolerance=(Tolerance(atol=.05),Tolerance(atol=.125),Tolerance(atol=.125)),
+                      tolerance=(None,None,None),
                       metadata={"library":"ATen native_layer_norm_backward, FP32 computation and all BF16 conversions timed"})
     if device.startswith("mlu:"):
         from intent_bench.implementations.mlu_rows import timer

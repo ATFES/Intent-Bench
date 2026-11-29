@@ -10,7 +10,6 @@ from intent_bench.corpus._common.loading import load_module
 from intent_bench.corpus._common.measurement import compile_single
 from intent_bench.implementations.context import ComparisonUnavailable
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     from .attention_inputs import backward
@@ -28,7 +27,7 @@ def prepare(context):
         dkdv.launch()
         dq.launch()
     generated = PreparedCall(launch=generated_launch, result=lambda : (dq.result(), *dkdv.result()))
-    return checked_call(generated, (Tolerance(atol=0.125), Tolerance(atol=0.25), Tolerance(atol=0.125)), cuda_graph=False, note='source 修正了中间量写死 bf16 与原 fp16 输入冲突的 dtype 转换；保持原输入与容差。', owners=locals())
+    return checked_call(generated, (None, None, None), cuda_graph=False, note='source 修正了中间量写死 bf16 与原 fp16 输入冲突的 dtype 转换；保持原输入与容差。', owners=locals())
 
 def _prepare_source_launch(launch):
     try:

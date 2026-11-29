@@ -8,11 +8,11 @@ import numpy as np
 
 
 def record_types():
+    from compilerinfra_bench import ProbeSpec, ToleranceOverride
     from .sides.norm_inputs import Arguments
     from .structured import InputBundle, KernelSymbol
-    from .implementations.context import Tolerance, IntegerTolerance, SimilarityTolerance
     return {kind.__name__: kind for kind in
-            (InputBundle, KernelSymbol, Tolerance, IntegerTolerance, SimilarityTolerance, Arguments)}
+            (InputBundle, KernelSymbol, ToleranceOverride, ProbeSpec, Arguments)}
 
 
 def numpy_dtype(name):

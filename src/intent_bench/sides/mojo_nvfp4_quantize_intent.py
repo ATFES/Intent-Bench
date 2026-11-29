@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call
 import intent
 import torch
 from intent.examples.kernels.quantization.nvfp4 import nvfp4_quantize as nvfp4_quantize_definition
-from intent_bench.implementations.context import Tolerance
 from intent_bench.implementations.prepared import intent_call
 
 def prepare(context):
@@ -21,4 +20,4 @@ def prepare(context):
         return (generated_packed, generated_scales.view(-1))
     generated = intent_call(artifact, (x, global_scale, generated_packed, generated_scales),
                             observe=lambda _: generated_outputs())
-    return checked_call(generated, Tolerance(atol=0.0), device_type='cpu', note='Prepared NVFP4 group16; original N8192/K4096, packing, scale and output ABI. Storage allocation outside timing.', owners=locals())
+    return checked_call(generated, None, device_type='cpu', note='Prepared NVFP4 group16; original N8192/K4096, packing, scale and output ABI. Storage allocation outside timing.', owners=locals())

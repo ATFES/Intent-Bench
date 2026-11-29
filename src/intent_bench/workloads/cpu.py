@@ -23,19 +23,21 @@ def inputs(name,case,seed):
 
 def reference(name,case,x):
     a=x["a"];m,n=case.parameters["rows"],case.parameters["columns"]
+    dt=a.dtype
     if name=="relu":return np.maximum(a,0)
     if name=="swiglu":return a/(1+np.exp(-a))*x["b"]
     if name=="transpose":return a.T.copy()
     if name=="embedding":return a[x["indices"]]
-    if name=="prefix_sum":return np.cumsum(a,axis=-1,dtype="float32")
+    if name=="prefix_sum":return np.cumsum(a,axis=-1,dtype=dt)
     if name=="jagged_mean":return np.stack([a[x["offsets"][i]:x["offsets"][i+1]].mean(0) for i in range(m)])
-    if name=="csr_spmv":return np.array([np.dot(a[x["offsets"][i]:x["offsets"][i+1]],x["b"][x["indices"][x["offsets"][i]:x["offsets"][i+1]]]) for i in range(m)],dtype="float32")
+    if name=="csr_spmv":return np.array([np.dot(a[x["offsets"][i]:x["offsets"][i+1]],x["b"][x["indices"][x["offsets"][i]:x["offsets"][i+1]]]) for i in range(m)],dtype=dt)
     if name=="histogram":
-        ids=x["indices"];return np.bincount(ids[(ids>=0)&(ids<n)],minlength=n).astype("float32")
+        ids=x["indices"];return np.bincount(ids[(ids>=0)&(ids<n)],minlength=n).astype(dt)
     if name=="adamw":
-        first=np.float32(.9)*x["c"]+np.float32(.1)*x["b"]
-        second=np.float32(.999)*x["d"]+np.float32(.001)*x["b"]**2
-        output=a*np.float32(1-.001*.01)-np.float32(.001)*(first/np.float32(.1))/(np.sqrt(second/np.float32(.001))+np.float32(1e-8))
+        s = (lambda v: np.float64(np.float32(v))) if dt == np.float64 else np.float32
+        first=s(.9)*x["c"]+s(.1)*x["b"]
+        second=s(.999)*x["d"]+s(.001)*x["b"]**2
+        output=a*s(1-.001*.01)-s(.001)*(first/s(.1))/(np.sqrt(second/s(.001))+s(1e-8))
         return output,first,second
     raise ValueError(name)
 
@@ -71,4 +73,4 @@ def build(name):
     return Workload("cpu/"+name,[Case("small",{"rows":16,"columns":32}),Case("large",{"rows":512,"columns":1024})],
                     lambda case,seed:inputs(name,case,seed),
                     implementations,
-                    oracle=lambda case,x:reference(name,case,x),atol=1e-4,rtol=1e-4,family="cpu/"+name)
+                    oracle=lambda case,x:reference(name,case,x),family="cpu/"+name)

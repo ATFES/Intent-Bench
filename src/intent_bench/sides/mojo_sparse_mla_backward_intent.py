@@ -4,7 +4,6 @@ import intent
 import torch
 from intent.examples.kernels.backward.sparse_mla import sparse_mla_backward_delta, sparse_mla_backward_main, sparse_mla_grad_kv_cast
 from intent_bench.corpus._common.loading import load_module
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, sequence, key_value_sequence) = (1, 4096, 8192)
@@ -42,4 +41,4 @@ def prepare(context):
     sequence.add(cast_artifact, grad_key_value, outputs=(grad_key_value_bf16,))
     generated = sequence.prepared(lambda: (grad_query, grad_key_value_bf16), host_run=generated_launch,
                                   initializations=((grad_key_value, 0),))
-    return checked_call(generated, (Tolerance(atol=0.25, rtol=0.05), Tolerance(atol=0.25, rtol=0.05)), cuda_graph=False, device_type='cpu', note='既有B1-S4096-SKV8192-H64-DQ576-DV512-topk2048 bf16 sparse MLA backward；f32 gradKV workspace 清零及 delta/main/gradKV cast 三kernel在同一native计时间隔内；CPU reference 同样重算概率并保持 bf16 dScore/P 转换，前向 output/LSE 准备不计入反向时间。', owners=locals())
+    return checked_call(generated, (None, None), cuda_graph=False, device_type='cpu', note='既有B1-S4096-SKV8192-H64-DQ576-DV512-topk2048 bf16 sparse MLA backward；f32 gradKV workspace 清零及 delta/main/gradKV cast 三kernel在同一native计时间隔内；CPU reference 同样重算概率并保持 bf16 dScore/P 转换，前向 output/LSE 准备不计入反向时间。', owners=locals())

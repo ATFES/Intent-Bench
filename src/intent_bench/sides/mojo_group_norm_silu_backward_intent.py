@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call, intent_call
 import intent
 import torch
 from intent.examples.kernels.backward.group_norm_silu import group_norm_silu_backward
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     x = torch.randn((32, 256, 1024), dtype=torch.bfloat16)
@@ -23,4 +22,4 @@ def prepare(context):
             dbias.zero_()
         return intent_call(artifact, (x, upstream, weight, bias, mean, rstd, dweight, dbias, 1.0 / 8192),
                            reset=prepare, observe=lambda dx: (dx, dweight, dbias))
-    return checked_call(side(), (Tolerance(atol=0.04), Tolerance(atol=0.03), Tolerance(atol=0.03)), cuda_graph=False, device_type='cpu', note='既有B32-C256-S1024-G32 bf16 GroupNorm-SiLU backward，dx及scatter-reduce参数梯度；单NUMA8核，PyTorch CPU reference，prepared native调用；每次清零梯度且清零不计时。', owners=locals())
+    return checked_call(side(), (None, None, None), cuda_graph=False, device_type='cpu', note='既有B32-C256-S1024-G32 bf16 GroupNorm-SiLU backward，dx及scatter-reduce参数梯度；单NUMA8核，PyTorch CPU reference，prepared native调用；每次清零梯度且清零不计时。', owners=locals())

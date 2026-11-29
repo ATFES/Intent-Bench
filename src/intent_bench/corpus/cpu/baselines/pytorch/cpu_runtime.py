@@ -54,7 +54,8 @@ def dropout_residual_rms_norm(x, residual, weight, dnormalized, dresidual_out,
             k0, k1 = (k0 + 0x9e3779b9) & mask, (k1 + 0xbb67ae85) & mask
         words = torch.stack((a, b, c, d), -1).flatten()[:x.numel()].view(x.shape)
         uniform = (words >> 8).float() * (2. ** -24)
-    keep = (uniform < keep_probability).float()
+    keep_threshold = float(np.float32(keep_probability))
+    keep = (uniform < keep_threshold).float()
     summed = (x.float() * keep * inverse_keep_probability + residual.float()).to(x.dtype)
     values = summed.float()
     inverse_rms = torch.rsqrt(values.square().sum(dim=1, keepdim=True) * inverse_features + epsilon)
@@ -112,10 +113,6 @@ def geglu_tanh(x, output):
 
 def fp8_matmul(lhs, rhs_transposed):
     return (lhs.float() @ rhs_transposed.float().T).to(lhs.dtype)
-
-
-def fp8_matmul_accumulator(lhs, rhs_transposed):
-    return lhs.float() @ rhs_transposed.float().T
 
 
 def quantized_gemm(lhs, rhs, bias, residual, scale):
@@ -903,7 +900,7 @@ def ragged_grouped_gemm_backward_weight(left, right, offsets, output):
 
 def routed_expert_projection_bf16(x, offsets, member_routes, weight):
     top_k = member_routes.numel() // x.shape[0]
-    output = torch.empty((x.shape[0] * top_k, weight.shape[1]), dtype=x.dtype)
+    output = torch.empty((x.shape[0] * top_k, weight.shape[1]), dtype=x.dtype, device=x.device)
     for expert in range(weight.shape[0]):
         routes = member_routes[int(offsets[expert]):int(offsets[expert + 1])].long()
         values = x[routes // top_k].float() @ weight[expert].float().T
@@ -1019,9 +1016,10 @@ def dropout(x, mixed_seed, drop_probability, inverse_keep_probability):
     hashed = hashed ^ (hashed >> 16)
     hashed = hashed ^ (hashed << 8)
     hashed = hashed ^ (hashed >> 4)
-    random = (hashed & 0x7FFFFFFF).float() / 2147483647.0
-    scaled = x * x.new_tensor(inverse_keep_probability)
-    return torch.where(random > drop_probability, scaled, 0.0)
+    coin = ((hashed & 0x7FFFFFFF).cpu().numpy().astype(np.float32) / np.float32(2147483647.0)) > np.float32(drop_probability)
+    mask = torch.from_numpy(coin).to(x.device)
+    scale = torch.tensor(inverse_keep_probability, dtype=x.dtype, device=x.device)
+    return torch.where(mask, x * scale, x.new_zeros(()))
 
 
 def unique_consecutive(values, run_lengths):

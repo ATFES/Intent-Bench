@@ -22,30 +22,19 @@ class InputBundle:
     arguments: tuple
     kernel: str
     reference: str
-    tolerance: object
+    tolerance: object = None
     constexprs: dict | None = None
     mutable_positions: tuple[int, ...] = ()
-    prequantized_reference: str | None = None
 
 
 def cpu_workload(row,factory):
-    last={}
     def inputs(case,seed):
         import torch
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(seed)
-            data=factory()
-        last['tolerance']=data.tolerance
-        last['prequantized']=None
-        return data
+            return factory()
     def oracle(case,data):
         from .corpus.cpu.baselines.pytorch import cpu_runtime
-        last['tolerance'] = data.tolerance
-        last['prequantized'] = None
-        if data.prequantized_reference is not None:
-            accumulator = getattr(cpu_runtime, data.prequantized_reference)(*data.arguments)
-            last['prequantized'] = accumulator
-            return accumulator.to(data.arguments[0].dtype)
         output = getattr(cpu_runtime,data.reference)(*data.arguments)
         return observed(output, data)
     def observed(output, data):
@@ -83,8 +72,6 @@ def cpu_workload(row,factory):
         reset=lambda:restore(data.arguments,initial)
         def host_run():host_state['output']=artifact.run(*data.arguments)
         metadata = {'artifacts':[str(a.cache_directory) for a in artifact.artifacts]}
-        if data.prequantized_reference is not None:
-            metadata['numerical_check'] = 'fp32_accumulation_interval_then_e4m3fn_rne'
         prepared = intent_sequence(call, lambda: observed(call.result(), data), reset=reset,
                                    metadata=metadata, host_run=host_run,
                                    host_result=lambda: observed(host_state['output'], data), release=artifact.close)
@@ -97,15 +84,6 @@ def cpu_workload(row,factory):
         result=call.result
         call.result=lambda:observed(result(),data)
         return call
-    def check(actual,expected):
-        from .numeric import compare_outputs, NumericalComparisonError
-        try:
-            if last['prequantized'] is not None:
-                from .numeric import compare_fp8_accumulation
-                compare_fp8_accumulation(actual,last['prequantized'],last['tolerance'])
-            else:
-                compare_outputs(actual,expected,last['tolerance'])
-        except NumericalComparisonError as error:raise AssertionError(str(error)) from error
     native_source='/baselines/mojo/' in (row.get('source_runtime') or '')
     reference=Implementation('oracle',source) if native_source else oracle
     source_name='mojo' if native_source else 'torch'
@@ -127,4 +105,5 @@ def cpu_workload(row,factory):
                          'mamba3_siso_step','mamba3_siso_forward','fused_linear_cross_entropy','paged_gqa_f16_reduction'}:
         implementations['mojo']=Implementation('mojo',native_advanced)
     return Workload(row['name'],[Case(row['case'],{'profile':'original'})],inputs,implementations,
-                    oracle=reference,check=check,family=row['family'],parameter_keys=())
+                    oracle=reference,tolerance=lambda case, data: data.tolerance,
+                    family=row['family'],parameter_keys=())

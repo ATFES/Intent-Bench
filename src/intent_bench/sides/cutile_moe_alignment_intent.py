@@ -8,7 +8,6 @@ from intent.examples.kernels.routing.moe_align import moe_scatter_routes
 from intent.examples.programs.composition import MoEAlignment
 from intent_bench.corpus._common.measurement import compile_kernel, prepare_program
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 BLOCK_SIZE = 128
 EXPERTS = 64
 
@@ -18,7 +17,7 @@ def prepare(context):
     program = MoEAlignment(compile_kernel(context, moe_count_routes), compile_kernel(context, moe_prefix_routes), compile_kernel(context, moe_scatter_routes), compile_kernel(context, moe_mark_expert_blocks))
     call = prepare_program(program, (source_ids,))
     generated = PreparedCall(call.launch, lambda : _canonical_alignment(*call.result()))
-    return checked_call(generated, (Tolerance(atol=0.0), Tolerance(atol=0.0), Tolerance(atol=0.0)), cuda_graph=False, note='同算法计数/前缀和/散射/标记；workspace初始化与辅助输出计入调用', owners=locals())
+    return checked_call(generated, (None, None, None), cuda_graph=False, note='同算法计数/前缀和/散射/标记；workspace初始化与辅助输出计入调用', owners=locals())
 
 def _canonical_alignment(sorted_ids, expert_ids, total):
     total_value = int(total[0].item())

@@ -138,8 +138,8 @@ def prepare(name, impl, case, inputs, env):
                 candidate_count=0, rows=[], library=operation.api
             )
         else:
-            import intentdsl
-            from intentdsl.examples import softmax, softmax_f32, rms_norm
+            from intentdsl.examples import rms_norm, softmax, softmax_f32
+            from .v2_program import bind_definition
 
             fn = (
                 (softmax if inputs[0].dtype == np.float16 else softmax_f32)
@@ -159,21 +159,10 @@ def prepare(name, impl, case, inputs, env):
                     "strategies": ["levels/storage/dsa::" + mode],
                     "realizer": "levels/storage/dsa::stage-transfers",
                 }
-            math_kwargs = {k: spec[k] for k in ("fpmath_mode", "fast_math", "denormal_fp_math", "numerics") if k in spec}
-            kernel = intentdsl.jit(
-                fn, backend="bangc", library=spec.get("library"), configuration=cfg, **math_kwargs
-            )
-            call = kernel.prepare(*args, artifact_file=spec.get("artifact_file"))
-
-            def compile():
-                call.compile()
-                metadata["cold_compile"] = call.compilation_report()
-
-            if "row_id" in spec:
-                call = call.bind_row(spec["row_id"])
-            selection = call.tuning_report
-            launch, close = getattr(call, "execute", call.launch), None
-            result = lambda: call.result().detach().cpu().numpy()
+            prepared = bind_definition(fn, "bangc", args, env, env.device, configuration=cfg)
+            orig_res = prepared.result
+            prepared.result = lambda: orig_res().detach().cpu().numpy()
+            return prepared
     return PreparedCall(
         launch,
         result,

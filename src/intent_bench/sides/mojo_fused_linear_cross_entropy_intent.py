@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call, IntentSequence
 import intent
 import torch
 from intent.examples.kernels.loss.fused_linear_cross_entropy import linear_logits_chunk, cross_entropy_probability_chunk, cross_entropy_mean
-from intent_bench.implementations.context import Tolerance
 TOKENS = 2048
 HIDDEN = 4096
 VOCABULARY = 32768
@@ -35,4 +34,4 @@ def prepare(context):
         sequence.add(probability, chunk, target[begin:end], outputs=(loss[begin:end],))
     sequence.add(reduction, loss, outputs=(mean,))
     generated = sequence.prepared(lambda: (loss, mean, logits), host_run=launch)
-    return checked_call(generated, (Tolerance(atol=0.05, rtol=0.02), Tolerance(atol=0.05, rtol=0.02), Tolerance(atol=0.02, rtol=0.02)), cuda_graph=False, device_type='cpu', note='Complete chunked linear/cross-entropy/mean native sequence; reference preserves bf16 logits/probability scratch and f32 loss, including the final scratch output.', owners=locals())
+    return checked_call(generated, (None, None, None), cuda_graph=False, device_type='cpu', note='Complete chunked linear/cross-entropy/mean native sequence; reference preserves bf16 logits/probability scratch and f32 loss, including the final scratch output.', owners=locals())

@@ -5,7 +5,6 @@ import cuda.tile as ct
 import torch
 from intent_bench.corpus._common.measurement import initial_launch
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 from intent_bench.source_support import tilegym_source
 
 def prepare(context):
@@ -26,4 +25,4 @@ def prepare(context):
         source_module.splitk_reduce(source_partial_output, source_partial_lse, source_output, sequence)
     initial_launch(source_launch, side='source')
     source = PreparedCall(source_launch, lambda : source_output)
-    return checked_call(source, Tolerance(atol=0.1, rtol=0.05), cuda_graph=False, note='同算法；source 使用 FTZ 与近似除法', owners=locals())
+    return checked_call(source, None, cuda_graph=False, note='同算法；source 使用 FTZ 与近似除法', owners=locals())

@@ -18,17 +18,18 @@ def prepare_input_oracle(specification, data=None):
     from .corpus.cpu.baselines.pytorch import cpu_runtime
     if data is None:
         data = load(specification['inputs'])()
-    function = getattr(cpu_runtime, specification.get('reference', data.reference))
+    ref_name = specification['reference'] if 'reference' in specification else data.reference
+    function = getattr(cpu_runtime, ref_name)
     state = {}
     def launch():
         state['output'] = function(*data.arguments)
     return PreparedCall(launch, lambda: state['output'], device='cpu',
-                        tolerance=data.tolerance,
+                        tolerance=getattr(data, 'tolerance', None),
                         metadata={'numerical_reference': function.__name__})
 
 
 def build(row,entries):
-    provider=row['provider'];tolerances={}
+    provider=row['provider']
     factory = entries.get('inputs')
     targets=('triton','cutile') if provider in ('triton','cutile') else (provider,)
     def prepare(side,target,case,payload,env,entry=None):
@@ -82,7 +83,6 @@ def build(row,entries):
             directory = getattr(owner, 'cache_directory', None)
             if directory is not None and str(directory) not in artifacts:
                 artifacts.append(str(directory))
-        tolerances[case.name]=prepared.tolerance
         if prepared.device == 'cuda':
             prepared.device=f'cuda:{index}'
         prepared.metadata.update(source=entry,preparation_stages_seconds=phases,
@@ -105,14 +105,6 @@ def build(row,entries):
             raise ValueError(f'duplicate or reserved implementation name: {name}')
         impls[name]=Implementation(name,lambda case,seed,env,name=name,entry=entry:
             prepare(name,provider,case,seed,env,entry))
-    def check(actual,expected):
-        from .numeric import compare_outputs
-        if provider=='bangc' or entries.get("v2_symbol"):
-            def cpu(tree):
-                if isinstance(tree,(list,tuple)):return tuple(cpu(v) for v in tree)
-                return tree.cpu() if hasattr(tree,"cpu") else tree
-            actual,expected=cpu(actual),cpu(expected)
-        compare_outputs(actual,expected,next(iter(tolerances.values())))
     if entries.get("v2_symbol"):
         from .implementations.v2_program import bind
         from .workloads.programs import _device
@@ -138,10 +130,11 @@ def build(row,entries):
         if factory is None:
             return seed
         import torch
-        with torch.random.fork_rng(devices=[torch.cuda.current_device()] if provider in ("triton","cutile") else []):
+        use_cuda_rng = provider in ("triton","cutile") and torch.cuda.is_available()
+        with torch.random.fork_rng(devices=[torch.cuda.current_device()] if use_cuda_rng else []):
             torch.manual_seed(seed)
             return load(factory)()
     return Workload(row['name'],[Case(row['case'],{'profile':'original'})],inputs,impls,
                     oracle=Implementation('oracle',lambda case,seed,env:prepare(
                         'oracle' if 'oracle' in entries else 'source',provider,case,seed,env)),
-                    check=check,family=row['family'],parameter_keys=(),materialized_inputs=factory is not None)
+                    family=row['family'],parameter_keys=(),materialized_inputs=factory is not None)

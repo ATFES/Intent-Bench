@@ -4,7 +4,6 @@ import intent
 import torch
 from intent.examples.kernels.streaming.paged_attention import splitk_paged_gqa_decode_partials
 from intent.examples.kernels.streaming.splitk_reduce import splitk_attention_weighted_sum_reduce
-from intent_bench.implementations.context import Tolerance
 from intent_bench.implementations.prepared import IntentSequence
 
 def prepare(context):
@@ -28,4 +27,4 @@ def prepare(context):
     output = sequence.add(_inlined_paged_gqa_split_reduction, partial, lse)
     call = sequence.prepared(lambda: output, host_run=_inlined_paged_gqa_split_launch,
                              host_result=lambda: _inlined_paged_gqa_split_generated['output'])
-    return checked_call(call, Tolerance(atol=0.1, rtol=0.05), device_type='cpu', note='Prepared split-K paged GQA; original BF16 partial+weighted reduction and output contract.', owners=locals())
+    return checked_call(call, None, device_type='cpu', note='Prepared split-K paged GQA; original BF16 partial+weighted reduction and output contract.', owners=locals())

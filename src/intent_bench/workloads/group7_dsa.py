@@ -6,8 +6,8 @@ from functools import partial
 import struct
 import numpy as np
 
-from ..implementations.context import Tolerance
 from ..implementations.prepared import attach_device_timer
+from ..implementations.v2_program import bind as bind_v2
 from ..model import Case, EnvironmentUnavailable, Implementation, PreparedCall, Workload
 
 V2_EXITS = (
@@ -101,69 +101,6 @@ def _transfer(args, device):
     return tuple(
         x.to(device).contiguous() if isinstance(x, torch.Tensor) else x for x in args
     )
-
-
-def _prepare_v2(name, backend, args, env, device):
-    import intentdsl
-    from intentdsl import examples
-
-    target = env.options.get("compilerinfra", {})
-    math_kwargs = {k: target[k] for k in ("fpmath_mode", "fast_math", "denormal_fp_math", "numerics") if k in target}
-    kernel = intentdsl.jit(
-        getattr(examples, name),
-        backend=backend,
-        library=target.get("library"),
-        configuration=target.get("configuration"),
-        **math_kwargs,
-    )
-    measured = (
-        {"artifact_file": target["artifact_file"]}
-        if target.get("artifact_file")
-        else {}
-    )
-    call = kernel.prepare(*args, **measured)
-    metadata = {"author_program": name, "operator_entry": "prepared_execute"}
-
-    def compile_fn():
-        call.compile()
-        metadata["cold_compile"] = call.compilation_report()
-
-    execute = getattr(call, "execute", call.launch)
-    prepared = PreparedCall(
-        execute,
-        call.result,
-        compile=compile_fn,
-        device=device,
-        tuning_report=call.tuning_report,
-        metadata=metadata,
-    )
-    if device == "cpu":
-        from ..implementations.native_sampling import sample_timer
-        from ..implementations.native_sequence import NativeSequence
-
-        timer = None
-        noop = lambda: None
-
-        def measure(settings):
-            nonlocal timer
-            if timer is None:
-                timer = NativeSequence((call,))
-            return sample_timer(timer, settings, noop, metadata=metadata)
-
-        prepared.native_measure = measure
-        prepared.close = lambda: timer and timer.close()
-        prepared.timing = "cpu_native_monotonic"
-    elif device.startswith("mlu:"):
-        import torch
-        from ..implementations.mlu_rows import timer
-        from .programs import _tree
-
-        stream = torch.mlu.current_stream(device)
-        prepared.synchronize = stream.synchronize
-        prepared.native_measure = lambda settings: timer(execute, stream, settings)
-        prepared.timing = "cnrt_notifier"
-        prepared.result = lambda: _tree(call.result(), lambda v: v.cpu())
-    return prepared
 
 
 def _inputs(name, case, seed):
@@ -287,16 +224,23 @@ def _e8m0_to_f64(exp_u8: np.ndarray) -> np.ndarray:
 
 def _oracle(name, case, data):
     import torch
+    import torch.nn.functional as F
+
+    is_fp64 = torch.empty((), dtype=torch.float32).dtype == torch.float64
 
     if name == "q6k_gemv":
         from ..references.quantization import q8_fields
 
         records, x = data
         w_f64 = _dequant_q6k_spec(records.numpy())
-        scale, codes = q8_fields(x.numpy())
-        x_q8_f64 = codes.astype(np.float64) * scale[:, None].astype(np.float64)
-        res = np.einsum("ngk,gk->n", w_f64, x_q8_f64, dtype=np.float64)
-        return torch.from_numpy(res.astype(np.float32))
+        scale, codes = q8_fields(x.detach().cpu().numpy().astype(np.float32))
+        if is_fp64:
+            x_q8_f64 = codes.astype(np.float64) * scale[:, None].astype(np.float64)
+            res64 = np.einsum("ngk,gk->n", w_f64, x_q8_f64, dtype=np.float64)
+            return torch.from_numpy(res64)
+        x_q8_f32 = codes.astype(np.float32) * scale[:, None].astype(np.float32)
+        res32 = np.einsum("ngk,gk->n", w_f64.astype(np.float32), x_q8_f32, dtype=np.float32)
+        return torch.from_numpy(res32)
 
     if name == "mxfp4_gemm":
         a, sa, b, sb = (t.numpy() for t in data)
@@ -310,52 +254,50 @@ def _oracle(name, case, data):
         b_codes[:, 1::2, :] = (b >> 4) & 0xF
         a_f64 = E2M1_TABLE[a_codes] * _e8m0_to_f64(sa)[:, :, None]
         b_f64 = E2M1_TABLE[b_codes] * _e8m0_to_f64(sb)[:, None, :]
-        res = np.einsum(
+        if is_fp64:
+            res64 = np.einsum(
+                "mk,kn->mn",
+                a_f64.reshape(m, g * 32),
+                b_f64.reshape(g * 32, n),
+                dtype=np.float64,
+            )
+            return torch.from_numpy(res64)
+        res32 = np.einsum(
             "mk,kn->mn",
-            a_f64.reshape(m, g * 32),
-            b_f64.reshape(g * 32, n),
-            dtype=np.float64,
+            a_f64.astype(np.float32).reshape(m, g * 32),
+            b_f64.astype(np.float32).reshape(g * 32, n),
+            dtype=np.float32,
         )
-        return torch.from_numpy(res.astype(np.float32))
+        return torch.from_numpy(res32)
 
     if name == "awq_int4_gemm":
-        x, qweight, scales, qzeros = (t.numpy() for t in data)
+        x_t, qweight_t, scales_t, qzeros_t = data
+        qweight, qzeros = qweight_t.numpy(), qzeros_t.numpy()
+        scales_np = scales_t.detach().cpu().to(torch.float16).numpy()
         k, np_cols = qweight.shape
-        g, n = scales.shape
+        g, n = scales_np.shape
         group_size = k // g
         qw_u32 = qweight.view(np.uint32)
         qz_u32 = qzeros.view(np.uint32)
         w_u4 = np.empty((k, np_cols, 8), dtype=np.int32)
         z_u4 = np.empty((g, np_cols, 8), dtype=np.int32)
         for lane, sh in enumerate(AWQ_SHIFTS):
-            w_u4[:, :, lane] = ((qw_u32 >> np.uint32(sh)) & np.uint32(0xF)).astype(
-                np.int32
-            )
-            z_u4[:, :, lane] = ((qz_u32 >> np.uint32(sh)) & np.uint32(0xF)).astype(
-                np.int32
-            )
+            w_u4[:, :, lane] = ((qw_u32 >> np.uint32(sh)) & np.uint32(0xF)).astype(np.int32)
+            z_u4[:, :, lane] = ((qz_u32 >> np.uint32(sh)) & np.uint32(0xF)).astype(np.int32)
         w_u4 = w_u4.reshape(g, group_size, n)
         z_u4 = z_u4.reshape(g, 1, n)
-        w_f16 = ((w_u4 - z_u4).astype(np.float32) * scales[:, None, :].astype(np.float32)).astype(
-            np.float16
-        )
-        res = x.astype(np.float64) @ w_f16.reshape(k, n).astype(np.float64)
-        return torch.from_numpy(res.astype(np.float16))
+        # Preserve author's explicit FP16 weight dequantization narrowing.
+        w_f16 = ((w_u4 - z_u4).astype(np.float32) * scales_np[:, None, :].astype(np.float32)).astype(np.float16)
+        w_mat = torch.from_numpy(w_f16.reshape(k, n)).to(x_t.device)
+        return (x_t.float() @ w_mat.float()).to(torch.float16)
 
     if name == "depthwise_conv2d":
-        x, weight, bias = (t.numpy().astype(np.float64) for t in data)
-        b, c, h, w = x.shape
-        pad = np.pad(x, ((0, 0), (0, 0), (1, 1), (1, 1)), mode="constant")
-        acc = np.broadcast_to(bias[None, :, None, None], (b, c, h, w)).copy()
-        for kh in range(3):
-            for kw in range(3):
-                acc += pad[:, :, kh : kh + h, kw : kw + w] * weight[None, :, kh, kw, None, None]
-        return torch.from_numpy(acc.astype(np.float32))
+        x, weight, bias = data
+        return F.conv2d(x, weight[:, None, :, :], bias, padding=1, groups=x.shape[1])
 
     if name == "gemm_nt":
-        lhs, rhs = (t.numpy().astype(np.float64) for t in data)
-        res = lhs @ rhs.T
-        return torch.from_numpy(res.astype(np.float16))
+        lhs, rhs = data
+        return (lhs.float() @ rhs.float().T).to(torch.float16)
 
     raise KeyError(name)
 
@@ -563,19 +505,11 @@ def build(name):
         ],
         "gemm_nt": [Case("2048x2048x2048-f16", dict(m=2048, n=2048, k=2048))],
     }
-    tolerances = {
-        "q6k_gemv": Tolerance(2e-4, 2e-4),
-        "mxfp4_gemm": Tolerance(1e-3, 1e-3),
-        "awq_int4_gemm": Tolerance(2e-2, 2e-2),
-        "depthwise_conv2d": Tolerance(1e-4, 1e-4),
-        "gemm_nt": Tolerance(2e-2, 2e-2),
-    }
-
     def prepare(impl, case, data, env):
         device = _resolve_device(env, impl)
         if impl.startswith("intent-v2:"):
             backend = impl.partition(":")[2]
-            return _prepare_v2(name, backend, _transfer(data, device), env, device)
+            return bind_v2(name, backend, _transfer(data, device), env, device)
         return attach_device_timer(
             _prepare_baseline(name, impl, case, data, env, device)
         )
@@ -585,28 +519,11 @@ def build(name):
         for impl in (*BASELINES[name], *V2_EXITS)
     }
 
-    def check(actual, expected):
-        import torch
-        from ..numeric import compare_outputs
-        from .programs import _tree
-
-        def to_tensor(v):
-            if isinstance(v, np.ndarray):
-                if v.dtype.name == "bfloat16":
-                    return torch.from_numpy(v.view(np.uint16)).view(torch.bfloat16)
-                return torch.from_numpy(v)
-            return v
-
-        act = _tree(actual, lambda v: to_tensor(v).detach().cpu())
-        exp = _tree(expected, lambda v: to_tensor(v).detach().cpu())
-        compare_outputs(act, exp, tolerances[name])
-
     return Workload(
         "group7/" + name,
         cases_map[name],
         partial(_inputs, name),
         impls,
         oracle=partial(_oracle, name),
-        check=check,
         family=FAMILIES[name],
     )

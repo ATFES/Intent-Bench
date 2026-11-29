@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call
 import torch
 from intent_bench.references.torch_ops import adamw
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     elements = 8 * 1024 * 1024
@@ -17,4 +16,4 @@ def prepare(context):
     source_second = initial_second.clone()
     source_arguments = (gradient, source_parameter, source_first, source_second, *scalars)
     source = PreparedCall(launch=lambda : adamw(*source_arguments), result=lambda : (source_parameter, source_first, source_second), reset=lambda : (source_parameter.copy_(initial_parameter), source_first.copy_(initial_first), source_second.copy_(initial_second)))
-    return checked_call(source, Tolerance(atol=1e-05, rtol=1e-05), cuda_graph=False, owners=locals())
+    return checked_call(source, None, cuda_graph=False, owners=locals())

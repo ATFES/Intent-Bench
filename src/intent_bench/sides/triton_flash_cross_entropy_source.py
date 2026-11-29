@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call
 import torch
 from intent_bench.corpus._common.loading import load_module
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (tokens, vocabulary) = (8192, 32768)
@@ -16,4 +15,4 @@ def prepare(context):
         state['outputs'] = runtime.upstream((logits, labels))
     source_launch()
     source = PreparedCall(launch=source_launch, result=lambda : state['outputs'])
-    return checked_call(source, (Tolerance(atol=0.05, rtol=0.01), Tolerance(atol=0.05, rtol=0.01)), cuda_graph=False, owners=locals())
+    return checked_call(source, (None, None), cuda_graph=False, owners=locals())

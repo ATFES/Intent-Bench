@@ -3,8 +3,10 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
-import subprocess
+import sys
 import traceback
+
+from compilerinfra_bench import evaluate_outputs, summarize_size_scaling
 
 from .model import DeviceBusy, Result
 
@@ -19,39 +21,77 @@ def validate_request(request, directory, rows):
     if not pending:
         return rows
     environment = request.oracle_environment
-    workspace = Workspace(environment, directory=output_root(environment.output_root)/"work")
+    workspace = Workspace(environment, directory=output_root(environment.output_root) / "work")
     try:
-        workspace.copy([directory/"artifacts/oracle"])
+        workspace.copy([directory / "artifacts/oracle"])
         workload = request.workload
         filename, separator, symbol = workload.partition(":")
         if Path(filename).is_file():
             workspace.copy([Path(filename).resolve()])
             workload = "./" + Path(filename).name + (separator + symbol if separator else "")
-        local = replace(environment, transport="local", host=None, python=None,
-                        output_root=Path(environment.remote_output_root)
-                        if workspace.transport == "ssh" else output_root(environment.output_root))
-        oracle_request = replace(request, workload=workload, environment=local,
-                                 oracle_environment=None, output=None)
-        (workspace.local/"request.json").write_text(json.dumps(oracle_request.record()))
-        (workspace.local/"participants.json").write_text(json.dumps([
-            {"case": row.case, "implementation": row.implementation,
-             "capture": row.metadata["oracle_capture"]} for row in pending]))
+        local = replace(
+            environment,
+            transport="local",
+            host=None,
+            python=None,
+            output_root=Path(environment.remote_output_root)
+            if workspace.transport == "ssh"
+            else output_root(environment.output_root),
+        )
+        oracle_request = replace(request, workload=workload, environment=local, oracle_environment=None, output=None)
+        (workspace.local / "request.json").write_text(json.dumps(oracle_request.record()))
+        (workspace.local / "participants.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "case": row.case,
+                        "implementation": row.implementation,
+                        "capture": row.metadata["oracle_capture"],
+                        "permissions": row.metadata.get("numerical_permissions", {}),
+                    }
+                    for row in pending
+                ]
+            )
+        )
         location = workspace.stage()
-        code = workspace.run([workspace.python, "-m", "intent_bench.oracle_worker", location],
-                             timeout=request.timeout, log=directory/"oracle.log",
-                             environment={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-        workspace.fetch("validation", directory/"artifacts/oracle-validation")
+        code = workspace.run(
+            [workspace.python, "-m", "intent_bench.oracle_worker", location],
+            timeout=request.timeout,
+            log=directory / "oracle.log",
+            environment={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+        workspace.fetch("validation", directory / "artifacts/oracle-validation")
         if code:
-            raise RuntimeError(f"oracle worker exited with code {code}; see {directory/'oracle.log'}")
-        validations = json.loads((directory/"artifacts/oracle-validation/results.json").read_text())
+            raise RuntimeError(f"oracle worker exited with code {code}; see {directory / 'oracle.log'}")
+        validations = json.loads((directory / "artifacts/oracle-validation/results.json").read_text())
         indexed = {(item["case"], item["implementation"]): item for item in validations}
         for row in pending:
             verdict = indexed[row.case, row.implementation]
             row.correctness, row.status = verdict["correctness"], verdict["status"]
             row.error, row.traceback = verdict.get("error"), verdict.get("traceback")
-            row.metadata["oracle_environment"] = {"name": environment.name,
-                "host": environment.host, "device": verdict["device"], "actual_inputs_transferred": True}
+            if "numerical_verdict" in verdict:
+                row.metadata["numerical_verdict"] = verdict["numerical_verdict"]
+            row.metadata["oracle_environment"] = {
+                "name": environment.name,
+                "host": environment.host,
+                "device": verdict["device"],
+                "actual_inputs_transferred": True,
+            }
             row.stage = "complete" if row.status == "passed" else "correctness"
+        scaling = summarize_size_scaling(
+            [
+                {"case": r.case, "implementation": r.implementation, "verdict": r.metadata.get("numerical_verdict")}
+                for r in rows
+            ]
+        )
+        if scaling:
+            by_impl = {}
+            for item in scaling.values():
+                by_impl.setdefault(item["implementation"], []).append(item)
+            for row in rows:
+                if row.implementation in by_impl:
+                    entries = by_impl[row.implementation]
+                    row.metadata["size_scaling"] = entries[0] if len(entries) == 1 else entries
     except Exception as error:
         for row in pending:
             row.status = row.correctness = "reference_failed"
@@ -66,8 +106,8 @@ def validate_request(request, directory, rows):
 
 def _align_actual(actual, expected):
     """Move result storage to the oracle device, without changing its dtype."""
-    import sys
     import numpy as np
+
     if isinstance(expected, dict):
         return {key: _align_actual(value, expected[key]) for key, value in actual.items()}
     if isinstance(expected, (tuple, list)):
@@ -77,26 +117,42 @@ def _align_actual(actual, expected):
     if torch is not None and isinstance(expected, torch.Tensor):
         if isinstance(actual, np.ndarray):
             from .storage import numpy_storage
+
             raw, offset = numpy_storage(actual)
-            aliases = {"bool": "bool", "float16": "float16", "float32": "float32", "float64": "float64",
-                       "bfloat16": "bfloat16", "float8_e4m3fn": "float8_e4m3fn", "float8_e5m2": "float8_e5m2",
-                       "int8": "int8", "uint8": "uint8", "int16": "int16", "uint16": "uint16",
-                       "int32": "int32", "uint32": "uint32", "int64": "int64", "uint64": "uint64"}
+            aliases = {
+                "bool": "bool",
+                "float16": "float16",
+                "float32": "float32",
+                "float64": "float64",
+                "bfloat16": "bfloat16",
+                "float8_e4m3fn": "float8_e4m3fn",
+                "float8_e5m2": "float8_e5m2",
+                "int8": "int8",
+                "uint8": "uint8",
+                "int16": "int16",
+                "uint16": "uint16",
+                "int32": "int32",
+                "uint32": "uint32",
+                "int64": "int64",
+                "uint64": "uint64",
+            }
             dtype = getattr(torch, aliases[actual.dtype.name])
             base = torch.from_numpy(raw).view(dtype)
-            actual = base.as_strided(actual.shape, tuple(s // actual.itemsize for s in actual.strides),
-                                     offset // actual.itemsize)
+            actual = base.as_strided(
+                actual.shape,
+                tuple(s // actual.itemsize for s in actual.strides),
+                offset // actual.itemsize,
+            )
         return actual.to(expected.device)
     return actual
 
 
 def validate_captured(request, root, participants):
+    from .engine import apply_canonicalize, execute_dual_oracle, resolve_tolerance_spec
     from .loading import load_workload
-    from .model import Case, Implementation
-    from .measurement import device_window, reset, synchronize
+    from .model import Case
     from .storage import read_tree
-    from .trees import clone, assert_close
-    import sys
+
     environment = request.environment
     if environment.cpus is not None:
         cpus = set(environment.cpus)
@@ -110,45 +166,49 @@ def validate_captured(request, root, participants):
     rows, references = [], {}
     for participant in participants:
         captured = participant["capture"]
-        folder = root/"oracle"/captured["case"]
-        call = None
-        row = {"case": participant["case"], "implementation": participant["implementation"],
-               "device": environment.device, "status": "reference_failed", "correctness": "reference_failed"}
+        folder = root / "oracle" / captured["case"]
+        row = {
+            "case": participant["case"],
+            "implementation": participant["implementation"],
+            "device": environment.device,
+            "status": "reference_failed",
+            "correctness": "reference_failed",
+        }
         try:
             if captured["case"] not in references:
-                case = Case(**json.loads((folder/"case.json").read_text()))
-                values = read_tree(folder/"inputs")
+                case = Case(**json.loads((folder / "case.json").read_text()))
+                values = read_tree(folder / "inputs")
                 if workload.oracle is None:
                     raise ValueError("selected workload has no independent oracle")
-                if isinstance(workload.oracle, Implementation):
-                    call = workload.oracle.prepare(case, values, environment)
-                    if call.compile:
-                        call.compile()
-                    with device_window(call.device):
-                        reset(call)
-                        call.launch()
-                        synchronize(call)
-                        expected = clone(call.result())
-                else:
-                    expected = workload.oracle(case, values)
-                references[captured["case"]] = expected
-            actual = read_tree(folder/captured["actual"])
-            expected = references[captured["case"]]
+                expected, fp64_expected, oracle_spec = execute_dual_oracle(workload, case, values, environment)
+                references[captured["case"]] = (case, values, expected, fp64_expected, oracle_spec)
+            case, values, expected, fp64_expected, oracle_spec = references[captured["case"]]
+            actual = read_tree(folder / captured["actual"])
             actual = _align_actual(actual, expected)
-            try:
-                if workload.check:
-                    workload.check(actual, expected)
-                else:
-                    assert_close(actual, expected, atol=workload.atol, rtol=workload.rtol)
+            spec = resolve_tolerance_spec(workload, case, values, None, oracle_spec)
+            perms = participant.get("permissions") or {}
+            canon_actual = apply_canonicalize(workload.canonicalize, actual, case)
+            canon_ref = apply_canonicalize(workload.canonicalize, expected, case)
+            canon_fp64 = apply_canonicalize(workload.canonicalize, fp64_expected, case)
+            verdict = evaluate_outputs(
+                canon_actual,
+                canon_ref,
+                canon_fp64,
+                spec=spec,
+                permissions=perms,
+                reference_source="oracle",
+                check_signed_zero=workload.check_signed_zero,
+            )
+            row["numerical_verdict"] = verdict.to_dict()
+            if verdict.passed:
                 row.update(status="passed", correctness="passed")
-            except AssertionError as error:
-                row.update(status="numerical_failed", correctness="failed", error=str(error))
+            else:
+                row.update(status="numerical_failed", correctness="failed", error=verdict.summary)
         except DeviceBusy as error:
             row.update(status=error.status, correctness="unchecked", error=str(error))
+        except AssertionError as error:
+            row.update(status="numerical_failed", correctness="failed", error=str(error))
         except Exception as error:
             row.update(error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc())
-        finally:
-            if call is not None and call.close:
-                call.close()
         rows.append(row)
     return rows

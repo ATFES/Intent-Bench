@@ -3,5 +3,6 @@ from .norm_inputs import Arguments
 
 def samples():
     import torch
-    values=torch.randint(0,256,(8*1024*1024,),device="cuda",dtype=torch.int32)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    values=torch.randint(0,256,(8*1024*1024,),device=dev,dtype=torch.int32)
     return Arguments((values.to(torch.float32),))

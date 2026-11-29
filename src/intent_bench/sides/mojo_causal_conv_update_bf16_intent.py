@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call, intent_call
 import intent
 import torch
 from intent.examples.kernels.convolution.direct import causal_depthwise_conv1d_update_bf16
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     x = torch.randn((32, 4096), dtype=torch.bfloat16)
@@ -16,4 +15,4 @@ def prepare(context):
         state = initial.clone()
         return intent_call(artifact, (x, state, weight, bias), reset=lambda: state.copy_(initial),
                            observe=lambda output: (state, output))
-    return checked_call(side(), (Tolerance(atol=0.0), Tolerance(atol=0.05, rtol=0.05)), cuda_graph=False, device_type='cpu', note='既有 B32-D4096-W4 bf16 state/input、f32 weight/bias、SiLU；完整缓存更新及输出，PyTorch CPU reference，沿用原容差；单 NUMA 8 核，prepared native调用，每次恢复 state 且恢复不计时。', owners=locals())
+    return checked_call(side(), (None, None), cuda_graph=False, device_type='cpu', note='既有 B32-D4096-W4 bf16 state/input、f32 weight/bias、SiLU；完整缓存更新及输出，PyTorch CPU reference，沿用原容差；单 NUMA 8 核，prepared native调用，每次恢复 state 且恢复不计时。', owners=locals())

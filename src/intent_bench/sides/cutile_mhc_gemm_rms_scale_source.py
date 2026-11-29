@@ -4,7 +4,6 @@ import cuda.tile as ct
 import torch
 from intent_bench.corpus._common.measurement import initial_launch
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 from intent_bench.source_support import tilegym_source
 
 def prepare(context):
@@ -30,7 +29,7 @@ def prepare(context):
         ct.launch(torch.cuda.current_stream(), (row_tiles, column_tiles, 1), source_module._mhc_finalize_scale_bias_sigmoid_kernel, (source_partial_linear, source_partial_square_sum, source_mixed, source_rms, streams, 1.0, 1.0, 1.0, bias, tokens, width, x.shape[1], tile_m, tile_n, source_split_count))
     initial_launch(source_launch, side='source')
     source = PreparedCall(source_launch, lambda : (source_mixed, source_rms))
-    return checked_call(source, (Tolerance(atol=0.05, rtol=0.02), Tolerance(atol=0.005, rtol=0.001)), cuda_graph=False, note='同算法；source 用乘倒数实现归一化', owners=locals())
+    return checked_call(source, (None, None), cuda_graph=False, note='同算法；source 用乘倒数实现归一化', owners=locals())
 
 def _source(context):
     return tilegym_source(context, 'corpus/gpu/baselines/cutile/tilegym/mhc/fused/mhc.py', 'mhc')

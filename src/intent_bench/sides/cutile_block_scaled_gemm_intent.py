@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call
 import torch
 from intent.examples.kernels.contraction.block_scaled import block_scaled_matmul
 from intent_bench.corpus._common.measurement import compile_single
-from intent_bench.implementations.context import Tolerance
 from intent_bench.source_support import official_source
 
 def inputs(context):
@@ -18,4 +17,4 @@ def inputs(context):
 def prepare(context):
     arguments = inputs(context)
     (artifact, generated) = compile_single(context, block_scaled_matmul, arguments)
-    return checked_call(generated, Tolerance(atol=1.0, rtol=0.02), cuda_graph=True, owners=locals())
+    return checked_call(generated, None, cuda_graph=True, owners=locals())

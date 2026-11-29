@@ -4,7 +4,6 @@ import intent
 import torch
 from intent.examples.kernels.optimization.adafactor import adafactor_update_rows, adafactor_update_columns
 from intent.examples.kernels.variants.decomposition import adafactor_apply_scalar_product
-from intent_bench.implementations.context import Tolerance
 from intent_bench.implementations.prepared import IntentSequence
 
 def prepare(context):
@@ -31,4 +30,4 @@ def prepare(context):
         sequence.add(_inlined_adafactor_apply, _inlined_adafactor_gradient, row_state, column_state, row_mean, parameter, _inlined_adafactor_learning_rate, _inlined_adafactor_epsilon)
         return sequence.prepared(lambda: _inlined_adafactor_state, reset=_inlined_adafactor_prepare,
             host_run=lambda: _inlined_adafactor_function(_inlined_adafactor_gradient, *_inlined_adafactor_state, _inlined_adafactor_decay, _inlined_adafactor_learning_rate, _inlined_adafactor_epsilon))
-    return checked_call(_inlined_adafactor_side(_inlined_adafactor_pipeline), (Tolerance(atol=2e-06), Tolerance(atol=2e-07), Tolerance(atol=2e-07), Tolerance(atol=2e-07)), cuda_graph=False, device_type='cpu', note='既有4096x4096 f32 Adafactor三kernel完整调用，含原子row mean和parameter/row/column状态；单NUMA8核，PyTorch CPU reference；每次恢复初始状态且恢复不计时。', owners=locals())
+    return checked_call(_inlined_adafactor_side(_inlined_adafactor_pipeline), (None, None, None, None), cuda_graph=False, device_type='cpu', note='既有4096x4096 f32 Adafactor三kernel完整调用，含原子row mean和parameter/row/column状态；单NUMA8核，PyTorch CPU reference；每次恢复初始状态且恢复不计时。', owners=locals())

@@ -2,45 +2,189 @@ from __future__ import annotations
 
 import math
 import platform
+import sys
 import time
 import traceback
 from dataclasses import asdict, replace
-
-from contextlib import nullcontext
-import sys
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
+from compilerinfra_bench import (
+    evaluate_outputs,
+    fp64_execution,
+    promote_fp64,
+    run_dual_oracle,
+    summarize_size_scaling,
+)
 
-from .model import DeviceBusy, Environment, Implementation, Measurement, Result, Workload
 from .comparison import compare_latency
 from .measurement import device_window, measure, reset, synchronize
-from .trees import assert_close, clone
+from .model import Case, DeviceBusy, Environment, Implementation, Measurement, Result, Workload
+from .trees import clone
 
 
-def benchmark(workload: Workload, implementations: Sequence[str | Implementation] | None = None,
-              *, environment: Environment | None = None, measurement: Measurement | None = None,
-              baseline: str | None = None, seed: int = 0, observer=None, oracle_output=None):
+def execute_dual_oracle(
+    workload: Workload,
+    case: Case,
+    inputs: Any,
+    env: Environment,
+) -> tuple[Any, Any, Any]:
+    """Run the workload oracle in case dtype and in FP64."""
+    if isinstance(workload.oracle, Implementation):
+        reference_call = None
+        fp64_call = None
+        try:
+            reference_call = workload.oracle.prepare(case, clone(inputs), env)
+            if reference_call.compile:
+                reference_call.compile()
+            with device_window(reference_call.device):
+                reset(reference_call)
+                reference_call.launch()
+                synchronize(reference_call)
+                expected = clone(reference_call.result())
+            oracle_spec = reference_call.tolerance
+        finally:
+            if reference_call is not None and reference_call.close:
+                reference_call.close()
+
+        if workload.fp64_oracle is not None:
+            fp64_expected = workload.fp64_oracle(case, clone(inputs))
+            return expected, fp64_expected, oracle_spec
+
+        def _run_impl_on_env(promoted_inputs: Any, target_env: Environment) -> Any:
+            nonlocal fp64_call
+            try:
+                fp64_call = workload.oracle.prepare(case, promoted_inputs, target_env)
+                if fp64_call.compile:
+                    fp64_call.compile()
+                with device_window(fp64_call.device):
+                    reset(fp64_call)
+                    fp64_call.launch()
+                    synchronize(fp64_call)
+                    return fp64_call.result()
+            finally:
+                if fp64_call is not None and fp64_call.close:
+                    fp64_call.close()
+                    fp64_call = None
+
+        def _exec_with_oom_fallback(raw_in: Any) -> Any:
+            torch_mod = sys.modules.get("torch")
+            oom_cls = getattr(getattr(torch_mod, "cuda", None), "OutOfMemoryError", ())
+            try:
+                return _exec_fp64_impl(lambda p: _run_impl_on_env(p, env), raw_in)
+            except oom_cls:
+                import gc
+
+                gc.collect()
+                torch_mod.cuda.empty_cache()
+                try:
+                    return _exec_fp64_impl(lambda p: _run_impl_on_env(p, env), raw_in)
+                except oom_cls:
+                    gc.collect()
+                    torch_mod.cuda.empty_cache()
+                    cpu_in = _move_tree_to_cpu(raw_in)
+                    return _exec_fp64_impl(lambda p: _run_impl_on_env(p, replace(env, device="cpu")), cpu_in)
+
+        _, raw_fp64 = run_dual_oracle(
+            lambda _: expected,
+            inputs,
+            clone_fn=clone,
+            fp64_oracle_fn=_exec_with_oom_fallback,
+        )
+        fp64_expected = clone(raw_fp64)
+        return expected, fp64_expected, oracle_spec
+
+    expected, fp64_expected = run_dual_oracle(
+        lambda inp: workload.oracle(case, inp),
+        inputs,
+        clone_fn=clone,
+        fp64_oracle_fn=(lambda inp: workload.fp64_oracle(case, inp)) if workload.fp64_oracle is not None else None,
+    )
+    return expected, fp64_expected, None
+
+
+def _move_tree_to_cpu(value: Any) -> Any:
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is not None and isinstance(value, torch_mod.Tensor):
+        return value.detach().cpu()
+    if isinstance(value, tuple):
+        return tuple(_move_tree_to_cpu(v) for v in value)
+    if isinstance(value, list):
+        return [_move_tree_to_cpu(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _move_tree_to_cpu(v) for k, v in value.items()}
+    if hasattr(value, "__dataclass_fields__") and not isinstance(value, type):
+        try:
+            return type(value)(**{k: _move_tree_to_cpu(getattr(value, k)) for k in value.__dataclass_fields__})
+        except (ValueError, TypeError):
+            return clone(value)
+    return clone(value)
+
+
+def _exec_fp64_impl(runner, raw_inputs):
+    promoted = promote_fp64(raw_inputs, preserve_narrow_inputs=True)
+    with fp64_execution():
+        return runner(promoted)
+
+
+def apply_canonicalize(canonicalize, value: Any, case: Case) -> Any:
+    if canonicalize is None or value is None:
+        return value
+    import inspect
+
+    sig = inspect.signature(canonicalize)
+    if len(sig.parameters) >= 2:
+        return canonicalize(value, case)
+    return canonicalize(value)
+
+
+def resolve_tolerance_spec(workload: Workload, case: Case, inputs: Any, call_tol: Any, oracle_tol: Any) -> Any:
+    spec = workload.tolerance(case, inputs) if callable(workload.tolerance) else workload.tolerance
+    if spec is not None:
+        return spec
+    if call_tol is not None:
+        return call_tol
+    return oracle_tol
+
+
+def benchmark(
+    workload: Workload,
+    implementations: Sequence[str | Implementation] | None = None,
+    *,
+    environment: Environment | None = None,
+    measurement: Measurement | None = None,
+    baseline: str | None = None,
+    seed: int = 0,
+    observer=None,
+    oracle_output=None,
+):
     env, settings = environment or Environment(), measurement or Measurement()
     if oracle_output is not None and not workload.materialized_inputs:
-        raise NotImplementedError("this workload constructs inputs inside its implementation adapter; "
-                                  "expose actual workload inputs before selecting an oracle environment")
+        raise NotImplementedError(
+            "this workload constructs inputs inside its implementation adapter; "
+            "expose actual workload inputs before selecting an oracle environment"
+        )
     if env.threads < 1:
         raise ValueError("threads must be positive")
-    # Input construction and the oracle use the same CPU budget as candidates.
-    torch_module=sys.modules.get('torch')
+    torch_module = sys.modules.get("torch")
     if torch_module is not None:
         torch_module.set_num_threads(env.threads)
-    selected = [workload.implementations[x] if isinstance(x, str) else x
-                for x in (implementations if implementations is not None else workload.implementations)]
+    selected = [
+        workload.implementations[x] if isinstance(x, str) else x
+        for x in (implementations if implementations is not None else workload.implementations)
+    ]
     if not selected or len({i.name for i in selected}) != len(selected):
         raise ValueError("select at least one implementation with unique names")
-    baseline = baseline if baseline is not None else workload.default_baseline
-    if baseline is not None and baseline not in {i.name for i in selected}:
+    selected_names = {i.name for i in selected}
+    if baseline is None and workload.default_baseline is not None:
+        if implementations is None or workload.default_baseline in selected_names:
+            baseline = workload.default_baseline
+    if baseline is not None and baseline not in selected_names:
         raise ValueError(f"baseline {baseline!r} must be selected")
-    results = []
+
+    results: list[Result] = []
     for case_index, case in enumerate(workload.cases):
-        inputs = expected = None
+        inputs = expected = fp64_expected = oracle_spec = None
         input_error = oracle_error = None
         try:
             inputs = workload.inputs(case, seed)
@@ -49,38 +193,46 @@ def benchmark(workload: Workload, implementations: Sequence[str | Implementation
             if oracle_output is not None:
                 import json
                 from .storage import write_tree
+
                 captured = oracle_output / f"case-{case_index}"
                 write_tree(inputs, captured / "inputs")
                 (captured / "case.json").write_text(json.dumps({"name": case.name, "parameters": dict(case.parameters)}))
         except Exception as error:
             input_error = error
+
         if input_error is None and workload.oracle is not None and oracle_output is None:
-            reference_call = None
             try:
-                if isinstance(workload.oracle, Implementation):
-                    reference_call = workload.oracle.prepare(case, clone(inputs), env)
-                    if reference_call.compile:
-                        reference_call.compile()
-                    with device_window(reference_call.device):
-                        reset(reference_call)
-                        reference_call.launch()
-                        synchronize(reference_call)
-                        expected = clone(reference_call.result())
-                else:
-                    expected = workload.oracle(case, clone(inputs))
+                expected, fp64_expected, oracle_spec = execute_dual_oracle(workload, case, inputs, env)
             except Exception as error:
                 oracle_error = error
-            finally:
-                if reference_call is not None and reference_call.close:
-                    try:reference_call.close()
-                    except Exception as error:oracle_error=error
-        case_results = []
-        for impl_index, impl in enumerate(selected):
-            row = Result(workload.name, workload.family, case.name, dict(case.parameters), impl.name,
-                         scope=settings.scope, baseline=baseline,
-                         metadata={"seed": seed, "machine": platform.node(), "platform": platform.platform(),
-                                   "controller_machine": platform.node(),
-                                   "threads": env.threads, "compiler": env.compiler})
+
+        # Execute the library baseline first when present so same-semantics comparison rows
+        # use the corresponding library kernel output as the case-dtype reference.
+        ordered_indices = list(range(len(selected)))
+        if baseline is not None and not baseline.startswith("intent"):
+            ordered_indices.sort(key=lambda idx: 0 if selected[idx].name == baseline else 1)
+
+        indexed_results: dict[int, Result] = {}
+        baseline_reference_output = None
+        for impl_index in ordered_indices:
+            impl = selected[impl_index]
+            row = Result(
+                workload.name,
+                workload.family,
+                case.name,
+                dict(case.parameters),
+                impl.name,
+                scope=settings.scope,
+                baseline=baseline,
+                metadata={
+                    "seed": seed,
+                    "machine": platform.node(),
+                    "platform": platform.platform(),
+                    "controller_machine": platform.node(),
+                    "threads": env.threads,
+                    "compiler": env.compiler,
+                },
+            )
             if oracle_error is not None:
                 row.metadata["reference_error"] = f"{type(oracle_error).__name__}: {oracle_error}"
             call = None
@@ -91,24 +243,36 @@ def benchmark(workload: Workload, implementations: Sequence[str | Implementation
                     row.stage = "correctness"
                     raise oracle_error
                 row.stage = "prepare"
-                if observer: observer(row)
+                if observer:
+                    observer(row)
                 started = time.perf_counter()
                 call = impl.prepare(case, clone(inputs), env)
                 if settings.scope == "host_call" and call.host_run is not None:
-                    call=replace(call,launch=call.host_run,result=call.host_result or call.result,
-                                 native_measure=None,scopes=("host_call",))
+                    call = replace(
+                        call,
+                        launch=call.host_run,
+                        result=call.host_result or call.result,
+                        native_measure=None,
+                        scopes=("host_call",),
+                    )
                 row.stages_seconds["prepare"] = time.perf_counter() - started
                 row.device = call.device
                 row.metadata.update(call.metadata)
-                row.metadata['measurement_contract'] = 'operator-v1' if settings.scope == 'operator' else 'host-call-v1'
-                if call.device.startswith('cuda'):
+                row.metadata["measurement_contract"] = "operator-v1" if settings.scope == "operator" else "host-call-v1"
+                if call.device.startswith("cuda"):
                     import torch
-                    device=torch.cuda.get_device_properties(call.device)
-                    row.metadata.update(device_name=device.name,compute_capability=[device.major,device.minor],torch_version=torch.__version__)
+
+                    device = torch.cuda.get_device_properties(call.device)
+                    row.metadata.update(
+                        device_name=device.name,
+                        compute_capability=[device.major, device.minor],
+                        torch_version=torch.__version__,
+                    )
                 if settings.scope not in call.scopes:
                     raise ValueError("implementation does not support the selected call scope")
                 row.stage = "native_compile"
-                if observer: observer(row)
+                if observer:
+                    observer(row)
                 started = time.perf_counter()
                 if call.compile is not None:
                     call.compile()
@@ -118,7 +282,8 @@ def benchmark(workload: Workload, implementations: Sequence[str | Implementation
                     row.stages_seconds["native_compile"] = call.metadata["native_compile_seconds"]
                 with device_window(call.device):
                     row.stage = "first_call"
-                    if observer: observer(row)
+                    if observer:
+                        observer(row)
                     reset(call)
                     started = time.perf_counter()
                     call.launch()
@@ -126,7 +291,8 @@ def benchmark(workload: Workload, implementations: Sequence[str | Implementation
                     row.stages_seconds["first_call"] = time.perf_counter() - started
                     if settings.enabled:
                         row.stage = "measurement"
-                        if observer: observer(row)
+                        if observer:
+                            observer(row)
                         samples, row.method = measure(call, settings)
                         row.metadata.update(call.metadata)
                         if not samples or any(not math.isfinite(x) or x <= 0 for x in samples):
@@ -140,28 +306,72 @@ def benchmark(workload: Workload, implementations: Sequence[str | Implementation
                                 row.metrics["tflops"] = work["flops"] / row.median_ms / 1e9
                             if settings.throughput == "gbps" and "bytes" in work:
                                 row.metrics["gbps"] = work["bytes"] / row.median_ms / 1e6
-                    # Observe the execution actually measured (including graph replay),
-                    # rather than validating only the eager warmup before capture.
                     row.stage = "correctness"
                     if oracle_output is not None:
                         from .storage import write_tree
+
                         write_tree(call.result(), captured / f"actual-{impl_index}")
                         row.metadata["oracle_capture"] = {"case": f"case-{case_index}", "actual": f"actual-{impl_index}"}
                     elif oracle_error is not None:
                         row.correctness = "reference_failed"
                         row.metadata["reference_error"] = f"{type(oracle_error).__name__}: {oracle_error}"
+                        row.error = row.metadata["reference_error"]
                     elif workload.oracle is not None:
+                        raw_actual = call.result()
+                        use_baseline_ref = (
+                            baseline_reference_output is not None
+                            and impl.name != baseline
+                            and baseline is not None
+                            and not baseline.startswith("intent")
+                        )
+                        ref_value = baseline_reference_output if use_baseline_ref else expected
+                        ref_source = f"baseline:{baseline}" if use_baseline_ref else "oracle"
+                        spec = resolve_tolerance_spec(workload, case, inputs, call.tolerance, oracle_spec)
+                        perms = call.permissions() if callable(call.permissions) else (call.permissions or {})
+                        if perms:
+                            row.metadata["numerical_permissions"] = perms
                         try:
-                            if workload.check:
-                                workload.check(call.result(), expected)
-                            else:
-                                assert_close(call.result(), expected, atol=workload.atol, rtol=workload.rtol)
-                            row.correctness = "passed"
-                        except AssertionError as error:
+                            canon_actual = apply_canonicalize(workload.canonicalize, raw_actual, case)
+                            canon_ref = apply_canonicalize(workload.canonicalize, ref_value, case)
+                            canon_fp64 = apply_canonicalize(workload.canonicalize, fp64_expected, case)
+                        except AssertionError as canon_err:
                             row.correctness = "failed"
-                            row.error = str(error)
-                    row.status = {"passed": "passed", "failed": "numerical_failed",
-                                  "unchecked": "unchecked", "reference_failed": "reference_failed"}[row.correctness]
+                            row.error = f"hard_check_bug: {canon_err} (this is a bug)"
+                            row.metadata["numerical_verdict"] = {
+                                "passed": False,
+                                "criterion": "hard_canonicalize",
+                                "reference_source": ref_source,
+                                "permissions": dict(perms),
+                                "unwritten_checked": 0,
+                                "next_action": row.error,
+                                "summary": row.error,
+                                "leaves": [],
+                            }
+                        else:
+                            verdict = evaluate_outputs(
+                                canon_actual,
+                                canon_ref,
+                                canon_fp64,
+                                spec=spec,
+                                permissions=perms,
+                                reference_source=ref_source,
+                                sentinel_guard=call.sentinel_guard,
+                                check_signed_zero=workload.check_signed_zero,
+                            )
+                            row.metadata["numerical_verdict"] = verdict.to_dict()
+                            if verdict.passed:
+                                row.correctness = "passed"
+                                if impl.name == baseline and not baseline.startswith("intent"):
+                                    baseline_reference_output = clone(raw_actual)
+                            else:
+                                row.correctness = "failed"
+                                row.error = verdict.summary
+                    row.status = {
+                        "passed": "passed",
+                        "failed": "numerical_failed",
+                        "unchecked": "unchecked",
+                        "reference_failed": "reference_failed",
+                    }[row.correctness]
                     if call.tuning_report is not None:
                         selection = call.tuning_report()
                         row.metadata["selection"] = selection
@@ -169,27 +379,39 @@ def benchmark(workload: Workload, implementations: Sequence[str | Implementation
                             if selection.get("runtime_identity", {}).get("row_selection"):
                                 from uuid import uuid4
                                 from compilerinfra.performance import timed_receipt
+
                                 row.metadata["measurement_receipt"] = timed_receipt(
                                     uuid4().hex, selection, row.samples_ms
                                 )
                     if call.compiler_observations is not None:
                         row.stage = "observation"
                         row.metadata["compiler_observations"] = [
-                            asdict(observation) for observation in call.compiler_observations()]
+                            asdict(observation) for observation in call.compiler_observations()
+                        ]
                     row.stage = "complete"
             except Exception as error:
-                row.status = getattr(error, "status", {
-                    "inputs": "input_failed", "prepare": "preparation_failed", "native_compile": "compilation_failed",
-                    "first_call": "execution_failed", "correctness": "validation_failed", "measurement": "measurement_failed",
-                    "observation": "observation_failed",
-                }.get(row.stage, "execution_failed"))
-                if isinstance(error,(ImportError,ModuleNotFoundError)):
-                    row.status='environment_missing'
-                # Preserve compiler-provided stages without classifying unsupported lowering as missing hardware.
+                row.status = getattr(
+                    error,
+                    "status",
+                    {
+                        "inputs": "input_failed",
+                        "prepare": "preparation_failed",
+                        "native_compile": "compilation_failed",
+                        "first_call": "execution_failed",
+                        "correctness": "validation_failed",
+                        "measurement": "measurement_failed",
+                        "observation": "observation_failed",
+                    }.get(row.stage, "execution_failed"),
+                )
+                if isinstance(error, (ImportError, ModuleNotFoundError)):
+                    row.status = "environment_missing"
                 if getattr(error, "stage", None):
                     row.stage = str(error.stage)
-                    row.status = ("execution_failed" if row.stage in {"provider_invocation", "provider_tuning"}
-                                  else "compilation_failed")
+                    row.status = (
+                        "execution_failed"
+                        if row.stage in {"provider_invocation", "provider_tuning"}
+                        else "compilation_failed"
+                    )
                 row.error = f"{type(error).__name__}: {error}"
                 row.traceback = traceback.format_exc()
                 observation = getattr(error, "observation", None)
@@ -203,28 +425,60 @@ def benchmark(workload: Workload, implementations: Sequence[str | Implementation
                         row.metadata["close_error"] = str(error)
                         if row.status in {"passed", "unchecked"}:
                             row.status, row.error = "cleanup_failed", str(error)
-            case_results.append(row)
-            if observer: observer(row)
+            indexed_results[impl_index] = row
+            if observer:
+                observer(row)
+
+        case_results = [indexed_results[i] for i in range(len(selected))]
         assign_speedups(case_results, baseline)
         results.extend(case_results)
         if observer:
             for row in case_results:
                 observer(row)
+
+    scaling = summarize_size_scaling(
+        [
+            {"case": r.case, "implementation": r.implementation, "verdict": r.metadata.get("numerical_verdict")}
+            for r in results
+        ]
+    )
+    if scaling:
+        by_impl: dict[str, list[dict[str, Any]]] = {}
+        for item in scaling.values():
+            by_impl.setdefault(item["implementation"], []).append(item)
+        for row in results:
+            if row.implementation in by_impl:
+                entries = by_impl[row.implementation]
+                row.metadata["size_scaling"] = entries[0] if len(entries) == 1 else entries
+
     return results
 
 
 def assign_speedups(rows, baseline):
     """Use only a numerically checked baseline from the same measured device."""
     for row in rows:
-        anchors = [anchor for anchor in rows if anchor.case == row.case and anchor.implementation == baseline
-                   and anchor.status == "passed" and anchor.correctness == "passed" and anchor.median_ms]
+        anchors = [
+            anchor
+            for anchor in rows
+            if anchor.case == row.case
+            and anchor.implementation == baseline
+            and anchor.status == "passed"
+            and anchor.correctness == "passed"
+            and anchor.median_ms
+        ]
         if not anchors:
             continue
         anchor = anchors[0]
-        if (row.status == "passed" and row.correctness == "passed" and row.median_ms and row.device == anchor.device
-                and row.method == anchor.method and row.scope == anchor.scope
-                and row.metadata.get("cache_policy") == anchor.metadata.get("cache_policy")
-                and row.metadata.get("timing_boundary") == anchor.metadata.get("timing_boundary")):
+        if (
+            row.status == "passed"
+            and row.correctness == "passed"
+            and row.median_ms
+            and row.device == anchor.device
+            and row.method == anchor.method
+            and row.scope == anchor.scope
+            and row.metadata.get("cache_policy") == anchor.metadata.get("cache_policy")
+            and row.metadata.get("timing_boundary") == anchor.metadata.get("timing_boundary")
+        ):
             row.baseline_ms = anchor.median_ms
             row.speedup = anchor.median_ms / row.median_ms
             if all(math.isfinite(x) and x > 0 for group in (row.samples_ms, anchor.samples_ms) for x in group):

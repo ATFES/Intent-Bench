@@ -4,7 +4,6 @@ import intent
 import torch
 from intent.examples.kernels.streaming.mla import splitk_mla_decode_partials
 from intent.examples.kernels.streaming.splitk_reduce import splitk_attention_reduce_f16
-from intent_bench.implementations.context import Tolerance
 from intent_bench.implementations.prepared import IntentSequence
 
 def prepare(context):
@@ -20,7 +19,7 @@ def prepare(context):
     lse, partial = sequence.add(partials, *arguments)
     output = sequence.add(reduction, partial, lse)
     call = sequence.prepared(lambda: output, host_run=launch, host_result=lambda: generated['output'])
-    return checked_call(call, Tolerance(atol=0.1, rtol=0.05), device_type='cpu', note='Prepared B8/H64/S8192/C512/R64 f16 split512/P16 MLA partial+reduce; original partial f16/LSE f32 precision.', owners=locals())
+    return checked_call(call, None, device_type='cpu', note='Prepared B8/H64/S8192/C512/R64 f16 split512/P16 MLA partial+reduce; original partial f16/LSE f32 precision.', owners=locals())
 
 def _absorbed_decode_inputs():
     query = torch.randn((8, 64, 512), dtype=torch.float16)

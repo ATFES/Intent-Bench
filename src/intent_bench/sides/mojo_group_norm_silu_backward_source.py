@@ -2,7 +2,6 @@ from __future__ import annotations
 from intent_bench.implementations.prepared import checked_call
 import torch
 from intent_bench.corpus._common.loading import load_module
-from intent_bench.implementations.context import Tolerance
 from intent_bench.model import PreparedCall
 
 def prepare(context):
@@ -29,4 +28,4 @@ def prepare(context):
 
     def source(*arguments):
         return runtime.group_norm_silu_backward(*arguments)[0]
-    return checked_call(side(source), (Tolerance(atol=0.04), Tolerance(atol=0.03), Tolerance(atol=0.03)), cuda_graph=False, device_type='cpu', note='既有B32-C256-S1024-G32 bf16 GroupNorm-SiLU backward，dx及scatter-reduce参数梯度；单NUMA8核，PyTorch CPU reference，完整host调用；每次清零梯度且清零不计时。', owners=locals())
+    return checked_call(side(source), (None, None, None), cuda_graph=False, device_type='cpu', note='既有B32-C256-S1024-G32 bf16 GroupNorm-SiLU backward，dx及scatter-reduce参数梯度；单NUMA8核，PyTorch CPU reference，完整host调用；每次清零梯度且清零不计时。', owners=locals())

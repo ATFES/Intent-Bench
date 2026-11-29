@@ -2,7 +2,6 @@ from __future__ import annotations
 from intent_bench.implementations.prepared import checked_call
 import torch
 from intent_bench.corpus._common.loading import load_module
-from intent_bench.implementations.context import Tolerance
 from intent_bench.model import PreparedCall
 
 def prepare(context):
@@ -20,4 +19,4 @@ def prepare(context):
             for (destination, source) in zip(state, initial):
                 destination.copy_(source)
         return PreparedCall(lambda : function(*state), lambda : state, reset=prepare)
-    return checked_call(side(reference), Tolerance(atol=2e-06), cuda_graph=False, device_type='cpu', note='原N8388608 f32两阶段AdamW变体输入和2e-6容差；moments后更新parameter，variant接收inverse bias10/1000，除法CPUreference接收对应correction0.1/0.001；独立状态恢复不计时，计两kernel完整host调用。', owners=locals())
+    return checked_call(side(reference), None, cuda_graph=False, device_type='cpu', note='原N8388608 f32两阶段AdamW变体输入和2e-6容差；moments后更新parameter，variant接收inverse bias10/1000，除法CPUreference接收对应correction0.1/0.001；独立状态恢复不计时，计两kernel完整host调用。', owners=locals())

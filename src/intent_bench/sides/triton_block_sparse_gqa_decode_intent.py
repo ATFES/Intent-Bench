@@ -5,7 +5,6 @@ from intent.examples.kernels.streaming.block_sparse_attention import block_spars
 from intent.examples.kernels.streaming.block_sparse_attention import block_sparse_gqa_decode_partials
 from intent_bench.corpus._common.measurement import compile_single
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, query_heads, kv_heads, dimension) = (8, 32, 8, 128)
@@ -25,4 +24,4 @@ def prepare(context):
         partial.launch()
         combined.launch()
     generated = PreparedCall(launch=generated_launch, result=combined.result)
-    return checked_call(generated, Tolerance(atol=0.05, rtol=0.05), cuda_graph=False, note='同算法；source 使用 packed KV/topk ABI；输入布局适配在计时前完成，完整 source 调用含 partial buffer 分配', owners=locals())
+    return checked_call(generated, None, cuda_graph=False, note='同算法；source 使用 packed KV/topk ABI；输入布局适配在计时前完成，完整 source 调用含 partial buffer 分配', owners=locals())

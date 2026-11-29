@@ -4,7 +4,6 @@ import intent
 import torch
 from intent.examples.programs.composition import GroupNormBackward
 from intent.examples.kernels.backward.group_norm import group_norm_backward_dx, group_norm_backward_weight_bias
-from intent_bench.implementations.context import Tolerance
 GROUP_NORM_BATCH = 32
 GROUP_NORM_CHANNELS = 256
 GROUP_NORM_CHANNELS_PER_GROUP = 8
@@ -26,4 +25,4 @@ def prepare(context):
     program = GroupNormBackward(dx_artifact, affine_artifact)
     call = program.prepare(x, grad_y, weight, mean, rstd, inverse_group_elements)
     generated = intent_sequence(call, call.result, host_run=call.launch)
-    return checked_call(generated, (Tolerance(atol=0.02), Tolerance(atol=0.25), Tolerance(atol=0.25)), cuda_graph=False, device_type='cpu', note='既有B32-C256-S1024-G32 f16 GroupNorm backward；dx与weight/bias梯度两个kernel完整native序列，PyTorch CPU reference同算法。', owners=locals())
+    return checked_call(generated, (None, None, None), cuda_graph=False, device_type='cpu', note='既有B32-C256-S1024-G32 f16 GroupNorm backward；dx与weight/bias梯度两个kernel完整native序列，PyTorch CPU reference同算法。', owners=locals())

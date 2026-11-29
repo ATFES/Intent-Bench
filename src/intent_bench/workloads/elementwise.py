@@ -8,7 +8,7 @@ from ..loading import intent_environment
 
 def _numpy(name, x):
     if name == "softmax":
-        value = x.astype(np.float32)
+        value = x if x.dtype == np.float64 else x.astype(np.float32)
         exp = np.exp(value - value.max(axis=-1, keepdims=True))
         return (exp / exp.sum(axis=-1, keepdims=True)).astype(x.dtype)
     if name == "relu":
@@ -76,5 +76,5 @@ def build(name="softmax"):
         for key in ("intent-v2:triton","intent-v2:cutile"):
             impls[key] = Implementation(key,lambda c,d,e,k=key: _prepare(name,k,c,d,e))
     return Workload(name, cases, inputs, impls, oracle=lambda case,args: _numpy(name,*args),
-                    atol=2e-3, rtol=2e-3, family="reduction" if name=="softmax" else "elementwise",
+                    family="reduction" if name=="softmax" else "elementwise",
                     work=lambda case: {"bytes":2*case.parameters["rows"]*case.parameters["columns"]*np.dtype(case.parameters["dtype"]).itemsize})

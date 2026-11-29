@@ -6,8 +6,8 @@ from functools import partial
 import math
 import numpy as np
 
-from ..implementations.context import IntegerTolerance, Tolerance
 from ..implementations.prepared import attach_device_timer
+from ..implementations.v2_program import bind as bind_v2
 from ..model import Case, EnvironmentUnavailable, Implementation, PreparedCall, Workload
 
 V2_EXITS = (
@@ -89,69 +89,6 @@ def _transfer(args, device):
     return tuple(
         x.to(device).contiguous() if isinstance(x, torch.Tensor) else x for x in args
     )
-
-
-def _prepare_v2(name, backend, args, env, device):
-    import intentdsl
-    from intentdsl import examples
-
-    target = env.options.get("compilerinfra", {})
-    math_kwargs = {k: target[k] for k in ("fpmath_mode", "fast_math", "denormal_fp_math", "numerics") if k in target}
-    kernel = intentdsl.jit(
-        getattr(examples, name),
-        backend=backend,
-        library=target.get("library"),
-        configuration=target.get("configuration"),
-        **math_kwargs,
-    )
-    measured = (
-        {"artifact_file": target["artifact_file"]}
-        if target.get("artifact_file")
-        else {}
-    )
-    call = kernel.prepare(*args, **measured)
-    metadata = {"author_program": name, "operator_entry": "prepared_execute"}
-
-    def compile_fn():
-        call.compile()
-        metadata["cold_compile"] = call.compilation_report()
-
-    execute = getattr(call, "execute", call.launch)
-    prepared = PreparedCall(
-        execute,
-        call.result,
-        compile=compile_fn,
-        device=device,
-        tuning_report=call.tuning_report,
-        metadata=metadata,
-    )
-    if device == "cpu":
-        from ..implementations.native_sampling import sample_timer
-        from ..implementations.native_sequence import NativeSequence
-
-        timer = None
-        noop = lambda: None
-
-        def measure(settings):
-            nonlocal timer
-            if timer is None:
-                timer = NativeSequence((call,))
-            return sample_timer(timer, settings, noop, metadata=metadata)
-
-        prepared.native_measure = measure
-        prepared.close = lambda: timer and timer.close()
-        prepared.timing = "cpu_native_monotonic"
-    elif device.startswith("mlu:"):
-        import torch
-        from ..implementations.mlu_rows import timer
-        from .programs import _tree
-
-        stream = torch.mlu.current_stream(device)
-        prepared.synchronize = stream.synchronize
-        prepared.native_measure = lambda settings: timer(execute, stream, settings)
-        prepared.timing = "cnrt_notifier"
-        prepared.result = lambda: _tree(call.result(), lambda v: v.cpu())
-    return prepared
 
 
 def _inputs(name, case, seed):
@@ -243,67 +180,29 @@ def _inputs(name, case, seed):
 
 def _oracle(name, case, data):
     import torch
+    import torch.nn.functional as F
 
     if name == "embedding_bag":
         table, indices, offsets = data
-        tab = table.double().numpy()
-        idx = indices.numpy()
-        off = offsets.numpy()
-        bags = off.shape[0] - 1
-        out = np.zeros((bags, tab.shape[1]), dtype=np.float64)
-        for b in range(bags):
-            lo, hi = int(off[b]), int(off[b + 1])
-            if hi > lo:
-                out[b] = tab[idx[lo:hi]].mean(axis=0)
-        return torch.from_numpy(out.astype(np.float32))
+        return F.embedding_bag(indices.long(), table, offsets.long(), mode="mean", include_last_offset=True)
 
     if name == "index_add":
         base, indices, src = data
-        out = base.double().numpy().copy()
-        np.add.at(out, indices.numpy(), src.double().numpy())
-        return torch.from_numpy(out.astype(np.float32))
+        return base.clone().index_add_(0, indices.long(), src)
 
     if name == "triangular_solve":
         l, rhs = data
-        l64 = l.double().numpy()
-        b64 = rhs.double().numpy()
-        x64 = np.zeros_like(b64)
-        n = l64.shape[1]
-        for r in range(n):
-            dot = (
-                np.einsum("bc,bck->bk", l64[:, r, :r], x64[:, :r, :])
-                if r > 0
-                else 0.0
-            )
-            x64[:, r, :] = (b64[:, r, :] - dot) / l64[:, r, r : r + 1]
-        return torch.from_numpy(x64.astype(np.float32))
+        return torch.linalg.solve_triangular(l, rhs, upper=False)
 
     if name == "log_softmax_kl":
-        logits, target = data
-        x = logits.double()
-        p = target.double()
-        lse = torch.logsumexp(x, dim=-1, keepdim=True)
-        lp = x - lse
-        kl = torch.where(p > 0.0, p * (torch.log(p) - lp), torch.zeros_like(p)).sum(
-            dim=-1
-        )
-        return lp.float(), kl.float()
+        from ..references.aten_rows import log_softmax_kl
+
+        return log_softmax_kl(*data)
 
     if name == "retention_recurrence":
-        q, k, v, gamma, scale = data
-        qf, kf, vf = q.double(), k.double(), v.double()
-        dec = gamma.double()[None, :, None, None]
-        b, t, h, d = qf.shape
-        state = torch.zeros((b, h, d, vf.shape[-1]), dtype=torch.float64)
-        outs = []
-        for step in range(t):
-            kt = kf[:, step]
-            vt = vf[:, step]
-            qt = qf[:, step] * scale
-            state = state * dec + kt.unsqueeze(-1) * vt.unsqueeze(-2)
-            yt = torch.matmul(qt.unsqueeze(-2), state).squeeze(-2)
-            outs.append(yt.to(torch.bfloat16))
-        return torch.stack(outs, dim=1), state.float()
+        from ..references.aten_rows import ordered_retention
+
+        return ordered_retention(*data)
 
     if name == "radix_pass":
         keys, values, divisor = data
@@ -324,12 +223,9 @@ def _oracle(name, case, data):
         )
 
     if name == "layer_norm_welford":
-        x, gain, offset, eps = data
-        xd = x.double()
-        mean = xd.mean(dim=-1, keepdim=True)
-        var = ((xd - mean) ** 2).mean(dim=-1, keepdim=True)
-        yn = (xd - mean) * torch.rsqrt(var + eps) * gain.double() + offset.double()
-        return yn.float()
+        from ..references.aten_rows import welford_norm
+
+        return welford_norm(*data)
 
     raise KeyError(name)
 
@@ -566,25 +462,11 @@ def build(name):
             Case("4096x4096-f32", dict(rows=4096, cols=4096, eps=1e-5))
         ],
     }
-    tolerances = {
-        "embedding_bag": Tolerance(1e-4, 1e-4),
-        "index_add": Tolerance(2e-4, 2e-4),
-        "triangular_solve": Tolerance(2e-4, 2e-4),
-        "log_softmax_kl": (Tolerance(1e-4, 1e-4), Tolerance(2e-4, 2e-4)),
-        "retention_recurrence": (Tolerance(0.03, 0.02), Tolerance(1e-3, 1e-3)),
-        "radix_pass": (
-            IntegerTolerance(0),
-            IntegerTolerance(0),
-            IntegerTolerance(0),
-        ),
-        "layer_norm_welford": Tolerance(1e-4, 1e-4),
-    }
-
     def prepare(impl, case, data, env):
         device = _resolve_device(env, impl)
         if impl.startswith("intent-v2:"):
             backend = impl.partition(":")[2]
-            return _prepare_v2(name, backend, _transfer(data, device), env, device)
+            return bind_v2(name, backend, _transfer(data, device), env, device)
         return attach_device_timer(_prepare_baseline(name, impl, case, data, env, device))
 
     impls = {
@@ -595,28 +477,11 @@ def build(name):
     from ..references.aten_rows import registrations
     impls.update(registrations("group7/" + name))
 
-    def check(actual, expected):
-        import torch
-        from ..numeric import compare_outputs
-        from .programs import _tree
-
-        def to_tensor(v):
-            if isinstance(v, np.ndarray):
-                if v.dtype.name == "bfloat16":
-                    return torch.from_numpy(v.view(np.uint16)).view(torch.bfloat16)
-                return torch.from_numpy(v)
-            return v
-
-        act = _tree(actual, lambda v: to_tensor(v).detach().cpu())
-        exp = _tree(expected, lambda v: to_tensor(v).detach().cpu())
-        compare_outputs(act, exp, tolerances[name])
-
     return Workload(
         "group7/" + name,
         cases_map[name],
         partial(_inputs, name),
         impls,
         oracle=partial(_oracle, name),
-        check=check,
         family=FAMILIES[name],
     )

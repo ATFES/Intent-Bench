@@ -5,7 +5,6 @@ from intent.examples.kernels.streaming.paged_attention import paged_gqa_decode_p
 from intent.examples.kernels.streaming.splitk_reduce import splitk_attention_f32_to_f16_reduce
 from intent.examples.programs.composition import PagedDecode
 from intent_bench.corpus._common.measurement import compile_kernel, prepare_program
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, query_heads, kv_heads, dimension) = (16, 32, 8, 128)
@@ -24,4 +23,4 @@ def prepare(context):
     partials = compile_kernel(context, paged_gqa_decode_partials, constexprs={'PAGE_SIZE': page_size, 'HEAD_GROUP': query_heads // kv_heads, 'SPLITS': splits})
     reduction = compile_kernel(context, splitk_attention_f32_to_f16_reduce)
     generated = prepare_program(PagedDecode(partials, reduction), (q, key_cache, value_cache, page_offsets, page_indices, lengths, split_offsets, scale))
-    return checked_call(generated, Tolerance(atol=0.05, rtol=0.05), cuda_graph=False, owners=locals())
+    return checked_call(generated, None, cuda_graph=False, owners=locals())

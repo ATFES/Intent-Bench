@@ -4,7 +4,6 @@ import intent
 import torch
 from intent.examples.kernels.streaming.block_sparse_attention import block_sparse_gqa_decode_combine
 from intent.examples.kernels.streaming.block_sparse_attention import block_sparse_gqa_decode_partials
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, query_heads, key_heads, sequence, dimension) = (8, 32, 8, 8192, 128)
@@ -30,4 +29,4 @@ def prepare(context):
                  outputs=(partial_lse, partial_output))
     sequence.add(combine, partial_lse, partial_output, outputs=(output,))
     generated = sequence.prepared(lambda: output, host_run=generated_launch)
-    return checked_call(generated, Tolerance(atol=0.05, rtol=0.05), cuda_graph=False, device_type='cpu', note='完整 block-sparse GQA partial+combine native序列；保持原倒序 selected blocks；输出及 partial 预绑定，CPU reference 计入 block gather、临时分配和 attention。', owners=locals())
+    return checked_call(generated, None, cuda_graph=False, device_type='cpu', note='完整 block-sparse GQA partial+combine native序列；保持原倒序 selected blocks；输出及 partial 预绑定，CPU reference 计入 block gather、临时分配和 attention。', owners=locals())

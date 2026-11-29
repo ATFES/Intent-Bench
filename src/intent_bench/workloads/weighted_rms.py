@@ -78,7 +78,5 @@ def build(name):
         inputs,
         impls,
         oracle=reference,
-        atol=5e-5,
-        rtol=0,
         family="normalization",
     )

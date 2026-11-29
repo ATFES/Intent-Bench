@@ -7,7 +7,6 @@ from intent.examples.kernels.routing.moe_align import moe_count_routes
 from intent.examples.kernels.routing.moe_align import moe_mark_expert_blocks
 from intent.examples.kernels.routing.moe_align import moe_prefix_routes
 from intent.examples.kernels.routing.moe_align import moe_scatter_routes
-from intent_bench.implementations.context import Tolerance
 BLOCK_SIZE = 128
 EXPERTS = 64
 PADDED_ROUTES = 16320
@@ -25,7 +24,7 @@ def prepare(context):
     prepared = intent_sequence(call,
                                lambda: _canonical_alignment(*call.result()),
                                host_run=call.launch, host_result=lambda: _canonical_alignment(*call.result()))
-    return checked_call(prepared, tuple((Tolerance(atol=0.0) for _ in range(3))), cuda_graph=False, device_type='cpu', note='既有MoE alignment；T4096、top-k2、E64、block128；完整计数/前缀/散射/标记native调用，辅助workspace初始化计入同一原生计时间隔，输出为canonical三元组。', owners=locals())
+    return checked_call(prepared, tuple((None for _ in range(3))), cuda_graph=False, device_type='cpu', note='既有MoE alignment；T4096、top-k2、E64、block128；完整计数/前缀/散射/标记native调用，辅助workspace初始化计入同一原生计时间隔，输出为canonical三元组。', owners=locals())
 
 def _canonical_alignment(sorted_ids, expert_ids, total):
     total_value = int(total.reshape(-1)[0].item())

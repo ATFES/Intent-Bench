@@ -2,7 +2,6 @@ from __future__ import annotations
 from intent_bench.implementations.prepared import checked_call
 import torch
 from intent_bench.corpus._common.loading import load_module
-from intent_bench.implementations.context import Tolerance
 from intent_bench.model import PreparedCall
 
 def prepare(context):
@@ -18,4 +17,4 @@ def prepare(context):
             for (destination, source) in zip(state, initial):
                 destination.copy_(source)
         return PreparedCall(lambda : function(gradient, *state, *scalars), lambda : state, reset=prepare)
-    return checked_call(side(runtime.adamw), Tolerance(atol=1e-05, rtol=1e-05), device_type='cpu', note='PyTorch eager CPU AdamW N8388608 f32 reference; independent parameter/moment state restored outside timing.', owners=locals())
+    return checked_call(side(runtime.adamw), None, device_type='cpu', note='PyTorch eager CPU AdamW N8388608 f32 reference; independent parameter/moment state restored outside timing.', owners=locals())

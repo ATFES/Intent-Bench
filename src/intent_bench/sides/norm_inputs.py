@@ -8,7 +8,8 @@ class Arguments:
 
 def fused_add():
     import torch
-    x = torch.randn((8192,4096),device="cuda",dtype=torch.bfloat16)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    x = torch.randn((8192,4096),device=dev,dtype=torch.bfloat16)
     residual = torch.randn_like(x)
     weight = torch.randn((4096,),device=x.device,dtype=x.dtype)
     return Arguments((x,residual,weight,1/4096,1e-6,0.0))

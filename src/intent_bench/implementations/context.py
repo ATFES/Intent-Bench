@@ -24,25 +24,6 @@ class Entry:
 
 
 @dataclass(frozen=True)
-class Tolerance:
-    atol: float
-    rtol: float = 0.0
-
-
-@dataclass(frozen=True)
-class IntegerTolerance:
-    max_abs: int
-
-
-@dataclass(frozen=True)
-class SimilarityTolerance:
-    max_error: float
-
-
-NumericalTolerance: TypeAlias = Tolerance | IntegerTolerance | SimilarityTolerance
-
-
-@dataclass(frozen=True)
 class Context:
     compiler: str
     project_root: Path

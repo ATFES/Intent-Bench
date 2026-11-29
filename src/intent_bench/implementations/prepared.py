@@ -2,7 +2,7 @@
 from ..model import PreparedCall
 
 
-def checked_call(call, tolerance, *, cuda_graph=False, device_type='cuda', note='', status='pass', owners=None):
+def checked_call(call, tolerance=None, *, cuda_graph=False, device_type='cuda', note='', status='pass', owners=None):
     """Attach a workload's numerical contract to its one prepared invocation."""
     if call is None:
         from ..model import ExpressionGap

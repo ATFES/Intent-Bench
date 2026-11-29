@@ -6,7 +6,6 @@ from intent.examples.kernels.streaming.attention_specialized import gemma_gqa_de
 from intent.examples.kernels.streaming.splitk_reduce import splitk_attention_reduce
 from intent_bench.corpus._common.measurement import compile_single
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, query_heads, key_heads, sequence, dimension, split_size) = (32, 32, 8, 8192, 128, 256)
@@ -23,4 +22,4 @@ def prepare(context):
         partials.launch()
         reduction.launch()
     generated = PreparedCall(generated_launch, lambda : reduction.result().unsqueeze(2))
-    return checked_call(generated, Tolerance(atol=0.1, rtol=0.05), cuda_graph=False, note='同算法；中间精度和舍入不同', owners=locals())
+    return checked_call(generated, None, cuda_graph=False, note='同算法；中间精度和舍入不同', owners=locals())

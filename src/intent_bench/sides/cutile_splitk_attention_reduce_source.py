@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import torch
 from intent_bench.corpus._common.measurement import initial_launch
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 from intent_bench.source_support import tilegym_source
 
 def prepare(context):
@@ -19,4 +18,4 @@ def prepare(context):
         source_module.splitk_reduce(partial, partial_lse, source_output, 8192, tuning_configs=configs, compiler_timeout=context.compiler_timeout_seconds)
     initial_launch(source_launch, side='source')
     source = PreparedCall(source_launch, lambda : source_output)
-    return checked_call(source, Tolerance(atol=0.05, rtol=0.02), cuda_graph=True, owners=locals())
+    return checked_call(source, None, cuda_graph=True, owners=locals())

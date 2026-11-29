@@ -4,7 +4,6 @@ import math
 import intent
 import torch
 from intent.examples.kernels.ragged.moe import moe_expert_ffn
-from intent_bench.implementations.context import Tolerance
 from intent_bench.implementations.prepared import intent_call
 MOE_EXPERTS = 8
 MOE_HIDDEN = 4096
@@ -26,7 +25,7 @@ def prepare(context):
 
     generated = intent_call(artifact, (*arguments, generated_y), observe=lambda _: generated_y,
                             reset=lambda: generated_y.zero_())
-    return checked_call(generated, Tolerance(atol=0.002), device_type='cpu', note='Prepared complete MoE expert FFN; f16 inputs/weights and f32 InOut. Restore y=0 outside timing.', owners=locals())
+    return checked_call(generated, None, device_type='cpu', note='Prepared complete MoE expert FFN; f16 inputs/weights and f32 InOut. Restore y=0 outside timing.', owners=locals())
 
 def _make_moe_routes():
     route_count = MOE_TOKENS * MOE_TOP_K

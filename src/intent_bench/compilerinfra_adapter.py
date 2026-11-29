@@ -43,9 +43,9 @@ def measure(candidate):
         result["measurements"] = []
         for raw in outcome.results:
             row = raw if isinstance(raw, dict) else record(raw)
-            if not row["implementation"].startswith("intent-v2:"):
+            actual = row["metadata"].get("selection")
+            if not isinstance(actual, dict) or "runtime_identity" not in actual:
                 continue
-            actual = row["metadata"].get("selection", {})
             result["measurements"].append(dict(
                 measurement_receipt=row["metadata"].get("measurement_receipt"),
                 case=row["case"], status=row["status"], runtime_identity=actual.get("runtime_identity"),

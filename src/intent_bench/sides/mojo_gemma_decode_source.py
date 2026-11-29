@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call
 import math
 import torch
 from intent_bench.corpus._common.loading import load_module
-from intent_bench.implementations.context import Tolerance
 from intent_bench.model import PreparedCall
 
 def prepare(context):
@@ -17,4 +16,4 @@ def prepare(context):
 
     def source_launch():
         source_state['output'] = runtime.gemma_decode(q, k, v, scale, window_size=1024, soft_cap=50.0, kv_len_per_split=split_size)
-    return checked_call(PreparedCall(source_launch, lambda : source_state['output']), Tolerance(atol=0.1, rtol=0.05), cuda_graph=False, device_type='cpu', note='完整 Gemma GQA decode partial+split-k pipeline；生成端输出及 partial 预分配，CPU reference 为 PyTorch eager，计入其临时分配；原输入、输出、容差不变。', owners=locals())
+    return checked_call(PreparedCall(source_launch, lambda : source_state['output']), None, cuda_graph=False, device_type='cpu', note='完整 Gemma GQA decode partial+split-k pipeline；生成端输出及 partial 预分配，CPU reference 为 PyTorch eager，计入其临时分配；原输入、输出、容差不变。', owners=locals())

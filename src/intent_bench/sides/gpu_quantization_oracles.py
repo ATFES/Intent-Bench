@@ -1,6 +1,5 @@
 """Numerical definitions independent of native block-scaled GPU instructions."""
 from ..corpus.cpu.baselines.pytorch import cpu_runtime
-from ..implementations.context import Tolerance
 from ..model import PreparedCall
 
 
@@ -13,7 +12,7 @@ def block_scaled(context):
         state['output'] = cpu_runtime.block_scaled_matmul(*arguments)
 
     return PreparedCall(launch, lambda: state['output'], device='cuda',
-                        tolerance=Tolerance(atol=1.0, rtol=0.02),
+                        tolerance=None,
                         metadata={'numerical_reference': 'decoded_block_scaled_matmul'})
 
 
@@ -25,5 +24,5 @@ def nvfp4(context):
         cpu_runtime.nvfp4_quantize(x, global_scale, packed, scales)
 
     return PreparedCall(launch, lambda: (packed, scales.view(-1)), device='cuda',
-                        tolerance=Tolerance(atol=0.0),
+                        tolerance=None,
                         metadata={'numerical_reference': 'explicit_e2m1_rounding'})

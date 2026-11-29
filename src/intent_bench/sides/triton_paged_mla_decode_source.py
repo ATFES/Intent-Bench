@@ -3,7 +3,6 @@ from intent_bench.implementations.prepared import checked_call
 import torch
 from intent_bench.corpus._common.loading import load_module
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, query_heads, kv_heads) = (8, 128, 1)
@@ -33,4 +32,4 @@ def prepare(context):
         source_module.decode_attention_fwd(q, key, latent_cache, source_output, source_lse, page_table, lengths, workspace, splits, scale, page_size=page_size, is_mla=True, k_scale=cache_scale, v_scale=cache_scale)
     launch()
     source = PreparedCall(launch=launch, result=lambda : source_output)
-    return checked_call(source, Tolerance(atol=0.05, rtol=0.05), cuda_graph=True, note='同算法；source 使用 packed KV/page-table ABI 并写辅助 LSE；输入布局与固定 scale 在准备阶段绑定，计时包含完整两阶段算子', owners=locals())
+    return checked_call(source, None, cuda_graph=True, note='同算法；source 使用 packed KV/page-table ABI 并写辅助 LSE；输入布局与固定 scale 在准备阶段绑定，计时包含完整两阶段算子', owners=locals())

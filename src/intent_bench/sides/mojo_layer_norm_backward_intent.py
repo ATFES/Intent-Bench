@@ -2,7 +2,6 @@ from __future__ import annotations
 from intent_bench.implementations.prepared import checked_call, IntentSequence
 import torch
 from intent.examples.kernels.backward.layer_norm import layer_norm_backward_reduce, layer_norm_backward_rows
-from intent_bench.implementations.context import Tolerance
 LAYER_NORM_FEATURES = 4096
 LAYER_NORM_PARTIAL_GROUPS = 128
 
@@ -27,4 +26,4 @@ def prepare(context):
     sequence.add(reduce_artifact, dw_partial, db_partial, outputs=(dw, db))
     generated = sequence.prepared(lambda: (dx, dw, db), host_run=generated_launch,
                                   initializations=((dw_partial, 0), (db_partial, 0)))
-    return checked_call(generated, (Tolerance(atol=0.05), Tolerance(atol=0.125), Tolerance(atol=0.125)), cuda_graph=False, device_type='cpu', note='既有B4096-N4096 bf16 LayerNorm backward；partial清零及rows/reduce两kernel在同一native计时间隔内，完整返回dx/dweight/dbias，PyTorch CPU reference同算法。', owners=locals())
+    return checked_call(generated, (None, None, None), cuda_graph=False, device_type='cpu', note='既有B4096-N4096 bf16 LayerNorm backward；partial清零及rows/reduce两kernel在同一native计时间隔内，完整返回dx/dweight/dbias，PyTorch CPU reference同算法。', owners=locals())

@@ -5,7 +5,6 @@ from intent.examples.kernels.routing.mhc import mhc_gemm_rms_finalize
 from intent.examples.kernels.routing.mhc import mhc_gemm_rms_partial
 from intent_bench.corpus._common.measurement import compile_single
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (tokens, hidden, streams) = (2048, 4096, 4)
@@ -22,4 +21,4 @@ def prepare(context):
         partial.launch()
         finalize.launch()
     generated = PreparedCall(generated_launch, finalize.result)
-    return checked_call(generated, (Tolerance(atol=0.05, rtol=0.02), Tolerance(atol=0.005, rtol=0.001)), cuda_graph=False, note='同算法；source 用乘倒数实现归一化', owners=locals())
+    return checked_call(generated, (None, None), cuda_graph=False, note='同算法；source 用乘倒数实现归一化', owners=locals())

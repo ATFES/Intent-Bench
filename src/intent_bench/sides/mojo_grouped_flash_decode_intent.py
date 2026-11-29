@@ -4,7 +4,6 @@ import intent
 import torch
 from intent.examples.kernels.streaming.attention import grouped_flash_decode_partials
 from intent.examples.kernels.streaming.splitk_reduce import splitk_attention_reduce
-from intent_bench.implementations.context import Tolerance
 from intent_bench.implementations.prepared import IntentSequence
 
 def prepare(context):
@@ -22,4 +21,4 @@ def prepare(context):
     lse, partial = sequence.add(partials, q, k, v, 128 ** (-0.5))
     output = sequence.add(reduction, partial, lse).unsqueeze(2)
     call = sequence.prepared(lambda: output, host_run=launch, host_result=lambda: generated['output'])
-    return checked_call(call, Tolerance(atol=0.1, rtol=0.05), device_type='cpu', note='Prepared grouped decode B8/HQ32/HK8/K8192/D128 BF16, split256/P32. Original partial/LSE precision and output ABI.', owners=locals())
+    return checked_call(call, None, device_type='cpu', note='Prepared grouped decode B8/HQ32/HK8/K8192/D128 BF16, split256/P32. Original partial/LSE precision and output ABI.', owners=locals())

@@ -99,6 +99,8 @@ class PreparedCall:
     owners: Any = None
     tuning_report: Callable[[], dict] | None = None
     compiler_observations: Callable[[], Sequence[Any]] | None = None
+    sentinel_guard: Any = None
+    permissions: Any = None
 
     def __post_init__(self):
         self.scopes = tuple("operator" if scope == "prepared_call" else scope for scope in self.scopes)
@@ -118,9 +120,10 @@ class Workload:
     inputs: Callable[[Case, int], Any]
     implementations: Mapping[str, Implementation]
     oracle: Callable[[Case, Any], Any] | Implementation | None = None
-    check: Callable[[Any, Any], None] | None = None
-    atol: float = 1e-5
-    rtol: float = 1e-5
+    tolerance: Any = None
+    fp64_oracle: Callable[[Case, Any], Any] | None = None
+    canonicalize: Callable[..., Any] | None = None
+    check_signed_zero: bool = False
     family: str = "custom"
     description: str = ""
     work: Callable[[Case], Mapping[str, float]] | None = None

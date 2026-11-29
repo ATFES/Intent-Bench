@@ -69,14 +69,10 @@ def evaluate(args):
         prepared=prepare(function,call)
         prepared.metadata.update(metadata)
         return prepared
-    tolerance=tasks.tolerance(task,suite)
-    def check(actual,expected):
-        from .numeric import compare_outputs
-        compare_outputs(actual,expected,tolerance)
     name=args.language+(':'+args.target if args.language=='intent' else '')
     work=Workload('agent/'+args.task,[Case('profile-'+str(task['input_index']))],inputs,
                   {name:Implementation(name,candidate),'reference':Implementation('reference',source)},
-                  oracle=Implementation('oracle',source),check=check,family='agent/'+row.get('family','tritonbench'))
+                  oracle=Implementation('oracle',source),family='agent/'+row.get('family','tritonbench'))
     rows=benchmark(work,environment=env,measurement=Measurement(args.timing,args.samples,args.warmup),
                    baseline='reference',seed=suite['input_seed'])
     print(table(rows));directory=save(rows,args.output,command=getattr(args,'command_line',None))

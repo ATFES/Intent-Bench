@@ -82,11 +82,7 @@ def build(name):
     def intent_prepare(case,args,env):
         from ..implementations.advanced_intent import prepare
         return prepare(name,args,env)
-    def check(actual,expected):
-        from ..numeric import compare_outputs
-        from ..implementations.context import Tolerance
-        compare_outputs(actual,expected,Tolerance(atol=2e-3,rtol=2e-2))
     return Workload('advanced/'+name,[Case('small',{'size':16}),Case('medium',{'size':128})],
                     lambda case,seed:data(name,case,seed),{'mojo':Implementation('mojo',prepare),'torch':Implementation('torch',torch_prepare),
                                                         'intent:mojo':Implementation('intent:mojo',intent_prepare)},
-                    oracle=lambda case,args:reference(name,args),check=check,atol=2e-3,rtol=2e-2,family='advanced/'+name)
+                    oracle=lambda case,args:reference(name,args),family='advanced/'+name)

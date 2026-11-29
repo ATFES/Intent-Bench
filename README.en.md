@@ -10,14 +10,24 @@ V2 programs live in the installed `intentdsl.examples` package. `intent:*` selec
 
 ## Use
 
-Start in this checkout, using the GPU environment from the [IntentDSL source installation](https://github.com/Tianchen-ai/Intent#build-from-source).
+`Intent-Bench` depends on `compilerinfra-bench` from the public `Tianchen-ai/compilerinfra` repository so numerical verdicts and artifact permission metadata stay synchronized with the `CompilerInfra` SDK without any private assets.
+
+When `compilerinfra`, `Intent` and `Intent-Bench` are cloned side by side as in the [IntentDSL source installation](https://github.com/Tianchen-ai/Intent#build-from-source), install `../compilerinfra/bench` first:
 
 ```sh
+python -m pip install ../compilerinfra/bench
 python -m pip install -e .
 export INTENT_BENCH_OUTPUT_ROOT="$PWD/output"
 intent-bench describe softmax
 intent-bench run softmax --env examples/environments/gpu.json --output-root "$PWD/output" --case 64x1024-float16 --impl intent-v2:triton,triton --baseline triton --check-only
 intent-bench run softmax --env examples/environments/gpu.json --output-root "$PWD/output" --case 64x1024-float16 --impl intent-v2:triton,triton --baseline triton
+```
+
+For a standalone checkout without `../compilerinfra`, install `compilerinfra-bench` directly from the public Git subdirectory:
+
+```sh
+python -m pip install "compilerinfra-bench @ git+https://github.com/Tianchen-ai/compilerinfra.git#subdirectory=bench"
+python -m pip install -e .
 ```
 
 Alternatively set output_root in ~/.config/intent-bench/config.json. Implementations
@@ -30,10 +40,17 @@ numerical checks and timing. check uses the installed author programs at source/
 stages; executed alone is not numerical validation. experiment selects an explicit paper
 or Agent protocol. compare/report read existing results.
 
+## Judging numerical differences
+
+When compiled outputs differ from a reference implementation, follow three steps (full specification in [docs/numerics.md](docs/numerics.md)):
+
+1. **Check active permissions in `inspect`**: inspect the product's effective numerical permissions and deviations (via `compilerinfra-dev` `inspect readiness` or `metadata.numerical_verdict.permissions` in `results.json`).
+2. **Run Bench's numerical verdict**: run `intent-bench run <workload> --env <env> --impl <impl> --check-only` to evaluate hard checks (exact integers/indices, NaN/Inf positions and signs, sentinel guards), RMS-scaled `assert_close`, and Dynamo `same()` k-factor RMSE / 10x max-error bounds relative to FP64.
+3. **Classify by verdict**: differences within the verdict are permitted under the contract; differences outside the verdict (or any hard-check failure) are bug candidates—follow `first_failure` and `next_action` in `metadata.numerical_verdict`.
+
 ## Execution and output
 
 Copy a template from `examples/environments/` to the configuration directory or to the ignored `local-config/` directory and pass its path to `--env`.
-For archived Weft runs, copy the profiles in `archive/legacy-tools/cpu/providers/weft/` to `~/.config/intent-bench/legacy-weft/` and set the SSH destination and toolchain, or set `INTENT_WEFT_PROFILE` to your deployment file.
 
 Profiles in ~/.config/intent-bench/environments select transport, host, python, device,
 threads and toolchain paths. SSH profiles also require remote_output_root. The selected

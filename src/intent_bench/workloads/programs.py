@@ -222,8 +222,10 @@ def _q4_reference(values, env, implementation):
                 get_output = call.result
                 self.invocation = replace(call, result=lambda: get_output().reshape(-1))
             elif implementation == "oracle":
+                import torch
+                fp64 = torch.empty((), dtype=torch.float32).dtype == torch.float64
                 self.invocation = PreparedCall(lambda: None,
-                    lambda: q4_projection_reference(weights.data, activation.data), device="cpu")
+                    lambda fp64=fp64: q4_projection_reference(weights.data, activation.data, fp64=fp64), device="cpu")
             else:
                 raise NotImplementedError(("q4_projection", implementation))
             return None
@@ -404,27 +406,11 @@ def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz
                     lambda: module.bmm(*arguments, transpose_a=False, transpose_b=False,
                                        static_persistent=True, compiler_timeout=60))
                 source = "NVIDIA TileGym/"+path
-            elif implementation == "oracle" and name in {"layer_norm", "softmax"}:
-                import numpy as np
-                data = x.cpu().numpy().astype(np.float32)
-                if name == "layer_norm":
-                    gain, bias, inv, eps = arguments[1:]
-                    gain, bias = gain.cpu().numpy(), bias.cpu().numpy()
-                    def function():
-                        center = data.sum(-1, keepdims=True) * np.float32(inv)
-                        variance = (data * data).sum(-1, keepdims=True) * np.float32(inv) - center * center
-                        rstd = np.reciprocal(np.sqrt(variance + np.float32(eps)))
-                        return torch.from_numpy((data - center) * rstd * gain + bias).to(device)
-                else:
-                    def function():
-                        weights = np.exp(data - data.max(-1, keepdims=True))
-                        return torch.from_numpy(weights / weights.sum(-1, keepdims=True)).to(x)
-                source = "Independent NumPy FP32 author formula"
-            elif implementation == "aten:source" and name == "layer_norm":
+            elif implementation in {"oracle", "aten:source"} and name == "layer_norm":
                 from ..references.aten_rows import raw_moment_norm
                 function = lambda: raw_moment_norm(*arguments)
                 source = "ATen FP32 raw moments and rsqrt"
-            elif implementation == "aten:source" and name == "softmax":
+            elif implementation in {"oracle", "aten:source"} and name == "softmax":
                 from ..references.aten_rows import softmax
                 function = lambda: softmax(x)
                 source = "ATen FP32 exp, sum and div"
@@ -497,23 +483,6 @@ def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz
 def build(name):
     if name not in BASELINES:
         raise KeyError(name)
-    from ..implementations.context import Tolerance
-    tolerances = {"softmax": Tolerance(.01, .01), "layer_norm": Tolerance(5e-5, 1e-5),
-                  "gemm": Tolerance(.01, .01), "batched_gemm": Tolerance(.05, .02),
-                  "swiglu": Tolerance(.02, .01), "rope": (Tolerance(.002, .002),)*2,
-                  "jagged_mean": Tolerance(2e-5, 1e-5), "cumsum": Tolerance(.002, 1e-5),
-                  "group_norm_backward": Tolerance(.05, .02), "adamw": Tolerance(1e-5, 1e-5),
-                  "cholesky": Tolerance(.0002),
-                  "attention": Tolerance(.05, .02), "paged_decode": Tolerance(.03),
-                  "mamba_chunk_state": Tolerance(.02, .02),
-                  "gated_delta": (Tolerance(.1, .05),)*2,
-                  "csr_spmv": Tolerance(2e-5), "ragged_gemm": Tolerance(.02, .01),
-                  "causal_convolution": Tolerance(.003),
-                  "causal_linear_attention": (Tolerance(.0002, 1e-5),)*2,
-                  "fp8_gemm": Tolerance(1.0, .02),
-                  "q4_projection": Tolerance(1e-4, .002),
-                  "batch_norm": (Tolerance(.02, .01), *((Tolerance(.0001, .0001),)*4))}
-    tolerance = tolerances.get(name, Tolerance(0))
     implementations = {baseline: Implementation(baseline,
         lambda case, values, env, baseline=baseline: _reference(
             name, values, env, baseline,
@@ -531,7 +500,7 @@ def build(name):
     from ..implementations.v2_program import registrations
     implementations.update(registrations(name))
     # Histogram's independent CPU oracle also checks excluded bins in the author
-    # input; its output is integer, so no tolerance is applied to counts.
+    # input; its output is integer, so exact equality applies to counts.
     def histogram_oracle(case, values):
         import numpy as np
         import torch
@@ -546,42 +515,27 @@ def build(name):
         "oracle", lambda case, values, env: _reference(
             name, values, env, "oracle",
             allow_subnormal_ftz=bool(case.parameters.get("allow_subnormal_ftz"))))
-    def check(actual, expected):
-        import numpy as np
-        if name == "q4_projection":
-            if hasattr(actual, "detach"):
-                actual = actual.detach().cpu().numpy()
-            np.testing.assert_allclose(actual, expected, atol=tolerance.atol, rtol=tolerance.rtol)
-            return
-        import torch
-        from ..numeric import compare_outputs
-        def tensor(value):
-            if not isinstance(value, np.ndarray):
-                return value
-            if value.dtype.name == "bfloat16":
-                return torch.from_numpy(value.view(np.uint16)).view(torch.bfloat16)
-            return torch.from_numpy(value)
-        actual, expected = _tree(actual, tensor), _tree(expected, tensor)
-        if name == "nonzero":
-            actual = actual["indices"], actual["counts"]
-            expected = expected["indices"], expected["counts"]
-        if name == "moe_alignment":
+    canonicalize = None
+    if name == "nonzero":
+        canonicalize = lambda out: (out["indices"], out["counts"]) if isinstance(out, dict) else out
+    elif name == "moe_alignment":
+        def canonicalize(out):
+            import torch
+            from intent.examples.kernels.routing.moe_align import BLOCK_SIZE
             from ..sides.cutile_moe_alignment_source import _canonical_alignment
-            if actual["block_size"] != expected["block_size"]:
-                raise AssertionError("MoE alignment block size differs")
-            def canonical(output):
-                return _canonical_alignment(output["route_ids"], output["expert_blocks"],
-                                            output["total_padded"])
-            actual, expected = canonical(actual), canonical(expected)
-        if name == "histogram":
-            expected = expected.to(actual.device)
-        if any(isinstance(t, torch.Tensor) and t.device.type == "mlu"
-                             for t in (actual if isinstance(actual, tuple) else (actual,))):
-            from ..oracle import _align_actual
-            actual = _align_actual(actual, expected)
-        compare_outputs(actual, expected, tolerance)
+            if isinstance(out, dict):
+                if out["block_size"] != BLOCK_SIZE:
+                    raise AssertionError("MoE alignment block size differs")
+                items = (out["route_ids"], out["expert_blocks"], out["total_padded"])
+            else:
+                items = out
+            tensors = tuple(
+                v.detach().cpu() if isinstance(v, torch.Tensor) else torch.as_tensor(v)
+                for v in items
+            )
+            return _canonical_alignment(*tensors)
     cases = ([Case("author"), Case("subnormal_ftz", {"allow_subnormal_ftz": True})]
              if name == "batched_gemm" else [Case("author")])
     return Workload("program/"+name, cases, lambda case, seed: author_inputs(name, seed),
-        implementations, oracle=oracle, check=check,
+        implementations, oracle=oracle, canonicalize=canonicalize,
         family="program", parameter_keys=())

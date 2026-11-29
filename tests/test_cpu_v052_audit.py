@@ -829,7 +829,13 @@ def test_weft_exp_ftz_preserves_small_normal_weights():
     actual = author.run(q, k, v, scale)
     weight = torch.exp(torch.tensor(-scale)).bfloat16().float()
     expected = (torch.arange(512).float() * weight * 2.0**120).bfloat16()
-    torch.testing.assert_close(actual[0, 0, :, 0], expected, atol=0, rtol=0)
+    from compilerinfra_bench import ProbeSpec, assert_verdict
+
+    assert_verdict(
+        actual[0, 0, :, 0],
+        expected,
+        spec=ProbeSpec("exp(-87.332) normal binary32 weight flushed under preserve-sign FTZ"),
+    )
 
 
 @pytest.mark.parametrize("stage", ["input", "product"])
@@ -866,7 +872,13 @@ def test_weft_native_and_explicit_ieee_bf16_dot(stage):
         caps = ker.target.options(ker.target.profile(device, values))
         if not (caps.get("amx_bf16") and caps.get("weft_brgemm_bf16")):
             pytest.skip("requires AMX BF16 and oneDNN BRGEMM")
-        assert int(ker.run(*args)[0, 0, row, 0].view(torch.int16)) == bits
+        from compilerinfra_bench import ProbeSpec, assert_verdict
+
+        assert_verdict(
+            ker.run(*args)[0, 0, row, 0],
+            torch.tensor(bits, dtype=torch.int16).view(torch.bfloat16),
+            spec=ProbeSpec(f"BF16 dot {stage} denormal mode {options or 'default'}"),
+        )
     reference = torch.nn.functional.scaled_dot_product_attention(
         q, k.repeat_interleave(4, dim=1), v.repeat_interleave(4, dim=1),
         is_causal=True, scale=1.0,

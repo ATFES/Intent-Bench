@@ -10,14 +10,24 @@ Intent 负责本机 JIT、目标探测、编译、ABI 绑定与执行；Bench �
 
 ## 安装与选择
 
-在本仓根目录执行，沿用 [IntentDSL 源码安装](https://github.com/Tianchen-ai/Intent#build-from-source) 的 GPU 环境。
+`Intent-Bench` 依赖公开仓 `Tianchen-ai/compilerinfra` 中的领域无关评测骨架包 `compilerinfra-bench`（与 `CompilerInfra` SDK 同版本演进，确保产物许可头与数值判据和编译器保持同步，无需任何非公开资产）。
+
+在按 [IntentDSL 源码安装](https://github.com/Tianchen-ai/Intent#build-from-source) 并列克隆 `compilerinfra`、`Intent` 与 `Intent-Bench` 的环境中，随 SDK 一并安装 `./compilerinfra/bench` 后再安装本仓：
 
 ```sh
+python -m pip install ../compilerinfra/bench
 python -m pip install -e .
 export INTENT_BENCH_OUTPUT_ROOT="$PWD/output"
 intent-bench describe softmax
 intent-bench run softmax --env examples/environments/gpu.json --output-root "$PWD/output" --case 64x1024-float16 --impl intent-v2:triton,triton --baseline triton --check-only
 intent-bench run softmax --env examples/environments/gpu.json --output-root "$PWD/output" --case 64x1024-float16 --impl intent-v2:triton,triton --baseline triton
+```
+
+若仅克隆本仓独立使用，可直接从公开仓库子目录安装该依赖：
+
+```sh
+python -m pip install "compilerinfra-bench @ git+https://github.com/Tianchen-ai/compilerinfra.git#subdirectory=bench"
+python -m pip install -e .
 ```
 
 也可在 `~/.config/intent-bench/config.json` 设置 `{"output_root":"/absolute/path/output"}`。
@@ -34,14 +44,21 @@ intent-bench run softmax --env examples/environments/gpu.json --output-root "$PW
 | compare / report | 读取和展示已有结果 |
 
 `check` 的 executed 只表示执行完成；数值对照使用 run。
-既有 workload 标识、输入形状、dtype 和容差保留；FlagGems 历史名称不表示活跃的
+既有 workload 标识、输入形状和 dtype 保留，数值判据统一由 `compilerinfra-bench` 执行（详见 [数值正确性判据](docs/numerics.md)）；FlagGems 历史名称不表示活跃的
 FlagGems baseline。使用 describe 查询当前可选实现。
+
+## 结果和参照不同时怎么判断
+
+编译结果与某个参照实现不逐位一致时，按以下三步判断（完整规格见 [docs/numerics.md](docs/numerics.md)）：
+
+1. **先看 `inspect` 里生效的许可**：通过产品的 `inspect`（如 `compilerinfra-dev` 的 `inspect readiness`）或运行结果 `results.json` 中的 `metadata.numerical_verdict.permissions`，确认本次编译已解析 IR 的生效数值许可（`fastmath`、`denormal_mode`、`ir_permissions`）及相对下游默认的偏离与出处。
+2. **再跑 Bench 的数值判据**：执行 `intent-bench run <workload> --env <env> --impl <impl> --check-only`，查看 `metadata.numerical_verdict` 报告的判据分支（硬检查 + RMS 缩放 `assert_close` + Dynamo `same()` k 倍 RMSE 与 10 倍最大误差守卫）、编译结果与参照各自相对 FP64 的误差及比值。
+3. **按判据结论分流**：落在判据允许范围内的差异属于浮点归约顺序或已授权许可下的合法差异；超出判据（或触发 NaN/Inf 错位、整数/索引不等、越界/掩码外写入等硬检查失败）才是 bug 候选，按报告中的 `first_failure` 三值与 `next_action` 排查许可、归约精度或编译器变换。
 
 ## 执行环境
 
 环境位于 `~/.config/intent-bench/environments/NAME.json`，也可直接传配置路径。
 可复制 `examples/environments/remote-gpu.json` 或 `mlu.json` 填写自己的 SSH 别名与工具链路径。仓内私有配置可放在 `local-config/`，用 `--env local-config/NAME.json` 读取。
-复现归档 Weft 实验时，将 `archive/legacy-tools/cpu/providers/weft/{ime,rvv}.json` 模板复制到 `~/.config/intent-bench/legacy-weft/` 并填写目标配置，也可用 `INTENT_WEFT_PROFILE` 指定文件。
 同一份 RunRequest 被 CLI、Python API、MCP 和 suite 使用：
 
 ```json

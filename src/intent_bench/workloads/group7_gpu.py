@@ -6,8 +6,10 @@ from functools import partial
 import math
 import numpy as np
 
-from ..implementations.context import IntegerTolerance, Tolerance
+from compilerinfra_bench import IndexLookupSpec
+
 from ..implementations.prepared import attach_device_timer
+from ..implementations.v2_program import bind as bind_v2
 from ..model import Case, EnvironmentUnavailable, Implementation, PreparedCall, Workload
 
 V2_EXITS = (
@@ -92,64 +94,6 @@ def _transfer(args, device):
     return tuple(
         x.to(device).contiguous() if isinstance(x, torch.Tensor) else x for x in args
     )
-
-
-def _prepare_v2(name, backend, args, env, device):
-    import intentdsl
-    from intentdsl import examples
-
-    target = env.options.get("compilerinfra", {})
-    math_kwargs = {k: target[k] for k in ("fpmath_mode", "fast_math", "denormal_fp_math", "numerics") if k in target}
-    kernel = intentdsl.jit(
-        getattr(examples, name),
-        backend=backend,
-        library=target.get("library"),
-        configuration=target.get("configuration"),
-        **math_kwargs,
-    )
-    call = kernel.prepare(*args, artifact_file=target.get("artifact_file"))
-    metadata = {"author_program": name, "operator_entry": "prepared_execute"}
-
-    def compile_fn():
-        call.compile()
-        metadata["cold_compile"] = call.compilation_report()
-
-    execute = getattr(call, "execute", call.launch)
-    prepared = PreparedCall(
-        execute,
-        call.result,
-        compile=compile_fn,
-        device=device,
-        tuning_report=call.tuning_report,
-        metadata=metadata,
-    )
-    if device == "cpu":
-        from ..implementations.native_sampling import sample_timer
-        from ..implementations.native_sequence import NativeSequence
-
-        timer = None
-        noop = lambda: None
-
-        def measure(settings):
-            nonlocal timer
-            if timer is None:
-                timer = NativeSequence((call,))
-            return sample_timer(timer, settings, noop, metadata=metadata)
-
-        prepared.native_measure = measure
-        prepared.close = lambda: timer and timer.close()
-        prepared.timing = "cpu_native_monotonic"
-    elif device.startswith("mlu:"):
-        import torch
-        from ..implementations.mlu_rows import timer
-        from .programs import _tree
-
-        stream = torch.mlu.current_stream(device)
-        prepared.synchronize = stream.synchronize
-        prepared.native_measure = lambda settings: timer(execute, stream, settings)
-        prepared.timing = "cnrt_notifier"
-        prepared.result = lambda: _tree(call.result(), lambda v: v.cpu())
-    return prepared
 
 
 def _inputs(name, case, seed):
@@ -267,24 +211,16 @@ def _oracle(name, case, data):
         return torch.matmul(probs, vf).to(torch.bfloat16)
 
     if name == "cross_entropy":
-        logits, targets, grad_loss = data
-        x = logits.double()
-        t = targets.long()
-        g = grad_loss.double()
-        lse = torch.logsumexp(x, dim=-1)
-        target_logit = x.gather(1, t[:, None]).squeeze(1)
-        loss = (lse - target_logit).float()
-        probs = torch.exp(x - lse[:, None])
-        probs.scatter_add_(1, t[:, None], torch.full((x.shape[0], 1), -1.0, dtype=torch.float64))
-        grad_logits = (probs * g[:, None]).to(torch.bfloat16)
-        return loss, grad_logits
+        from ..references.aten_rows import cross_entropy
+
+        return cross_entropy(*data)
 
     if name == "topk_rows":
         (logits,) = data
-        arr = logits.numpy()
+        arr = logits.detach().cpu().numpy()
         idx = np.argsort(-arr, axis=-1, kind="stable")[:, :8].astype(np.int32)
-        vals = np.take_along_axis(arr, idx, axis=-1).astype(np.float32)
-        return torch.from_numpy(vals), torch.from_numpy(idx)
+        vals = np.take_along_axis(arr, idx, axis=-1)
+        return torch.from_numpy(vals).to(logits.device), torch.from_numpy(idx).to(logits.device)
 
     if name == "qk_norm_rope":
         q, k, qw, kw, cos, sin, inv_d, eps = data
@@ -588,20 +524,11 @@ def build(name):
             )
         ],
     }
-    tolerances = {
-        "sliding_window_attention": Tolerance(0.05, 0.02),
-        "alibi_attention": Tolerance(0.05, 0.02),
-        "cross_entropy": (Tolerance(0.02, 0.01), Tolerance(0.02, 0.02)),
-        "topk_rows": (Tolerance(1e-6, 1e-6), IntegerTolerance(0)),
-        "qk_norm_rope": (Tolerance(0.03, 0.02), Tolerance(0.03, 0.02)),
-        "attention_unscaled_max": Tolerance(0.05, 0.02),
-    }
-
     def prepare(impl, case, data, env):
         device = _resolve_device(env, impl)
         if impl.startswith("intent-v2:"):
             backend = impl.partition(":")[2]
-            return _prepare_v2(name, backend, _transfer(data, device), env, device)
+            return bind_v2(name, backend, _transfer(data, device), env, device)
         prepared = _prepare_baseline(name, impl, case, data, env, device)
         return attach_device_timer(prepared)
 
@@ -613,21 +540,11 @@ def build(name):
     from ..references.aten_rows import registrations
     impls.update(registrations("group7/" + name))
 
-    def check(actual, expected):
-        import torch
-        from ..numeric import compare_outputs
-        from .programs import _tree
-
-        def to_tensor(v):
-            if isinstance(v, np.ndarray):
-                if v.dtype.name == "bfloat16":
-                    return torch.from_numpy(v.view(np.uint16)).view(torch.bfloat16)
-                return torch.from_numpy(v)
-            return v
-
-        act = _tree(actual, lambda v: to_tensor(v).detach().cpu())
-        exp = _tree(expected, lambda v: to_tensor(v).detach().cpu())
-        compare_outputs(act, exp, tolerances[name])
+    tol_spec = (
+        (lambda case, data: (None, IndexLookupSpec(data[0], axis=-1, unique=True)))
+        if name == "topk_rows"
+        else None
+    )
 
     return Workload(
         "group7/" + name,
@@ -635,7 +552,7 @@ def build(name):
         partial(_inputs, name),
         impls,
         oracle=partial(_oracle, name),
-        check=check,
+        tolerance=tol_spec,
         family=FAMILIES[name],
         default_baseline=BASELINES[name][0],
     )

@@ -15,7 +15,7 @@ def check_execution(environment, requires_ime):
             raise EnvironmentUnavailable('the registered IME case requires a native RISC-V matrix extension on the selected CPUs')
 
 
-def q4_projection_reference(weights,activation):
+def q4_projection_reference(weights, activation, *, fp64=False):
     n,g,_=weights.shape
     d=weights[...,:2].copy().view('<f2').reshape(n,g).astype('float32')
     dmin=weights[...,2:4].copy().view('<f2').reshape(n,g).astype('float32')
@@ -26,14 +26,22 @@ def q4_projection_reference(weights,activation):
         else:
             scales[...,j]=(packed[...,j+4]&15)|((packed[...,j-4]>>6)<<4)
             minimum[...,j]=(packed[...,j+4]>>4)|((packed[...,j]>>6)<<4)
+    from ..references.quantization import q8_fields
+    scale, codes = q8_fields(activation.astype('float32', copy=False))
+    if fp64 or activation.dtype == np.float64:
+        dequant64 = np.empty((n,g,256), dtype='float64')
+        d64, dmin64 = d.astype('float64'), dmin.astype('float64')
+        for j in range(8):
+            values = ((qs[...,j//2*32:(j//2+1)*32] >> (4*(j%2))) & 15).astype('float64')
+            dequant64[...,j*32:(j+1)*32] = d64[...,None]*scales[...,j,None].astype('float64')*values - dmin64[...,None]*minimum[...,j,None].astype('float64')
+        quantized64 = codes.astype('float64') * scale[:, None].astype('float64')
+        return np.einsum('ngk,gk->n', dequant64, quantized64, dtype='float64')
     dequant=np.empty((n,g,256),dtype='float32')
     for j in range(8):
         values=(qs[...,j//2*32:(j//2+1)*32] >> (4*(j%2))) & 15
         dequant[...,j*32:(j+1)*32]=d[...,None]*scales[...,j,None]*values-dmin[...,None]*minimum[...,j,None]
-    from ..references.quantization import q8_fields
-    scale, codes = q8_fields(activation)
-    quantized = codes * scale[:, None]
-    return np.einsum('ngk,gk->n',dequant,quantized,dtype='float64').astype('float32')
+    quantized = codes.astype('float32') * scale[:, None].astype('float32')
+    return np.einsum('ngk,gk->n',dequant,quantized,dtype='float32')
 
 
 def build(row):
@@ -113,5 +121,4 @@ def build(row):
             implementations[key]=Implementation(key,partial(projection_call,backend))
     return Workload(row['name'],[Case(row['case'],{'profile':'original'})],inputs,
         implementations,oracle=oracle,
-        atol=0 if matrix else 1e-4 if projection else 2e-4,rtol=0 if matrix else 2e-3 if projection else 1e-5,
         family=row['family'],parameter_keys=())

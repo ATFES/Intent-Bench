@@ -4,7 +4,6 @@ import math
 import torch
 from intent_bench.corpus._common.loading import load_module
 from intent_bench.corpus._common.measurement import functional_launch
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, heads, sequence, dimension) = (4, 32, 4096, 128)
@@ -20,4 +19,4 @@ def prepare(context):
     # SM100, not every architecture with a larger capability number (e.g. SM120).
     warp_specialize = capability_major == 10
     source = functional_launch(lambda : source_function(q, k, v, True, scale, warp_specialize))
-    return checked_call(source, Tolerance(atol=0.02, rtol=0.02), cuda_graph=True, note='同算法；CUDA graph 设备执行计时；source 额外写 f32 M 辅助结果。', owners=locals())
+    return checked_call(source, None, cuda_graph=True, note='同算法；CUDA graph 设备执行计时；source 额外写 f32 M 辅助结果。', owners=locals())

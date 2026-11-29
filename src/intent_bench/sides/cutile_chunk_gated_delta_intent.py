@@ -6,7 +6,6 @@ from intent.examples.kernels.streaming.gated_delta import chunk_gated_delta_prep
 from intent.examples.kernels.streaming.gated_delta import chunk_gated_delta_recurrence
 from intent_bench.corpus._common.measurement import compile_single
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, sequence, heads, key_dimension, value_dimension) = (2, 2048, 8, 128, 128)
@@ -24,5 +23,5 @@ def prepare(context):
         prepare.launch()
         recurrence.launch()
     generated = PreparedCall(generated_launch, recurrence.result)
-    tolerance = Tolerance(atol=0.1, rtol=0.05)
+    tolerance = None
     return checked_call(generated, (tolerance, tolerance), cuda_graph=False, note='同算法；generated 使用 BF16 矩阵输入、FP32 累加与状态，source 使用 TF32 矩阵输入', owners=locals())

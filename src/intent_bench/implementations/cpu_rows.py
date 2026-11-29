@@ -25,52 +25,19 @@ def prepare(name, impl, case, args, env):
         return ggml(name, case, args, env)
     is_soft = name == "softmax"
     if impl.startswith("intent-v2:"):
-        import intentdsl
-        from intentdsl.examples import softmax, softmax_f32, rms_norm
-        from .native_sequence import NativeSequence
-        from .native_sampling import sample_timer
+        from intentdsl.examples import rms_norm, softmax, softmax_f32
+        from .v2_program import bind_definition
 
         backend = impl.split(":")[1]
         target = env.options.get("compilerinfra", {})
-        math_kwargs = {k: target[k] for k in ("fpmath_mode", "fast_math", "denormal_fp_math", "numerics") if k in target}
-        kernel = intentdsl.jit(
-            (
-                (softmax_f32 if args[0].dtype == np.float32 else softmax)
-                if is_soft
-                else rms_norm
-            ),
-            backend=backend,
-            library=target.get("library"),
-            configuration=target.get("configuration"),
-            **math_kwargs,
-        )
-        call = kernel.prepare(*args, artifact_file=target.get("artifact_file"))
-        metadata = {
-            "candidate": target.get("candidate"),
-            "operator_entry": "prepared_native_sequence",
-        }
-        timer = None
-
-        def compile():
-            call.compile()
-            metadata["cold_compile"] = call.compilation_report()
-
-        def measure(settings):
-            nonlocal timer
-            if timer is None:
-                timer = NativeSequence((call,))
-            return sample_timer(timer, settings, lambda: None, metadata=metadata)
-
-        return PreparedCall(
-            getattr(call, "execute", call.launch),
-            call.result,
-            compile=compile,
-            device="cpu",
-            native_measure=measure,
-            timing="cpu_native_monotonic",
-            tuning_report=call.tuning_report,
-            metadata=metadata,
-            close=lambda: timer and timer.close(),
+        definition = (softmax_f32 if args[0].dtype == np.float32 else softmax) if is_soft else rms_norm
+        return bind_definition(
+            definition,
+            backend,
+            args,
+            env,
+            "cpu",
+            extra_metadata={"candidate": target.get("candidate"), "operator_entry": "prepared_native_sequence"},
         )
     symbol = (
         (

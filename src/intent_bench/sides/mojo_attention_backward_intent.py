@@ -4,7 +4,6 @@ from intent_bench.implementations.prepared import checked_call, intent_call
 import torch
 from intent.examples.programs.attention_backward import AttentionBackward
 from intent_bench.corpus._common.loading import load_module
-from intent_bench.implementations.context import Tolerance
 ATTENTION_BATCH = 2
 ATTENTION_HEAD_DIMENSION = 64
 ATTENTION_HEAD_GROUP = 4
@@ -33,4 +32,4 @@ def prepare(context):
 
     generated = intent_call(program, (q, k, v, output, grad_output, lse, ATTENTION_SCALE),
                             bindings={'outputs': (grad_q, grad_k, grad_v), 'workspace': delta})
-    return checked_call(generated, (Tolerance(atol=0.125), Tolerance(atol=0.25), Tolerance(atol=0.125)), cuda_graph=False, device_type='cpu', note='既有B2-HQ8-HK2-S1024-D64 f16 causal attention backward；delta、dkdv、dq三kernel完整native序列；CPU source为原f32 autograd参考，保留前向图及中间量，生成端仅接收output/lse并重算概率，双方前向准备不计时。', owners=locals())
+    return checked_call(generated, (None, None, None), cuda_graph=False, device_type='cpu', note='既有B2-HQ8-HK2-S1024-D64 f16 causal attention backward；delta、dkdv、dq三kernel完整native序列；CPU source为原f32 autograd参考，保留前向图及中间量，生成端仅接收output/lse并重算概率，双方前向准备不计时。', owners=locals())

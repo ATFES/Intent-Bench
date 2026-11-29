@@ -5,7 +5,6 @@ import torch
 from intent_bench.corpus._common.loading import load_module
 from intent_bench.corpus._common.measurement import functional_launch
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, sequence, heads, dimension) = (1, 2048, 32, 64)
@@ -22,7 +21,7 @@ def prepare(context):
     source_function = importlib.import_module('mamba_ssm.ops.triton.ssd_chunk_scan')._chunk_scan_fwd
     source_base = functional_launch(lambda : source_function(cb, x, dt, decay, state_matrix, previous, D=residual))
     source = PreparedCall(launch=source_base.launch, result=lambda : source_base.result()[0])
-    return checked_call(source, Tolerance(atol=0.1, rtol=0.05), cuda_graph=True, owners=locals())
+    return checked_call(source, None, cuda_graph=True, owners=locals())
 
 def _activate(context, runtime_path, name):
     return load_module(context.project_root / runtime_path, name)

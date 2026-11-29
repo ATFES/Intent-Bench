@@ -7,8 +7,9 @@ def natural_lse(q,k,v,out,grad,log2_lse,scale):
 
 def grouped():
     import torch
-    q=torch.randn((8,32,1,128),device="cuda",dtype=torch.bfloat16)
-    k=torch.randn((8,8,8192,128),device="cuda",dtype=torch.bfloat16)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    q=torch.randn((8,32,1,128),device=dev,dtype=torch.bfloat16)
+    k=torch.randn((8,8,8192,128),device=dev,dtype=torch.bfloat16)
     return Arguments((q,k,torch.randn_like(k),128**-0.5))
 
 def latent():
@@ -25,7 +26,8 @@ def latent():
 def backward():
     import torch
     from ..corpus.cpu.baselines.pytorch.cpu_runtime import causal_attention_with_log2_lse
-    q=torch.randn((2,16,2048,128),device="cuda",dtype=torch.float16)*0.5
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    q=torch.randn((2,16,2048,128),device=dev,dtype=torch.float16)*0.5
     k,v=torch.randn_like(q)*0.5,torch.randn_like(q)*0.5
     scale = q.shape[-1] ** -0.5
     output, logs = causal_attention_with_log2_lse(q.float(), k.float(), v.float(), scale)

@@ -4,7 +4,6 @@ import intent
 import torch
 from intent.examples.kernels.streaming.mla import paged_mla_decode_partials
 from intent.examples.kernels.streaming.splitk_reduce import splitk_attention_f32_to_f16_reduce
-from intent_bench.implementations.context import Tolerance
 from intent_bench.implementations.prepared import IntentSequence
 
 def prepare(context):
@@ -23,4 +22,4 @@ def prepare(context):
     lse, partial = sequence.add(partials, *flat_arguments)
     output = sequence.add(reduction, partial, lse)
     call = sequence.prepared(lambda: output, host_run=launch, host_result=lambda: generated['output'])
-    return checked_call(call, Tolerance(atol=0.05, rtol=0.05), device_type='cpu', note='Prepared B8/HQ128/HK1/K8192/C512/R64/page16/split8 MLA; original f32 partial/LSE and f16 final output.', owners=locals())
+    return checked_call(call, None, device_type='cpu', note='Prepared B8/HQ128/HK1/K8192/C512/R64/page16/split8 MLA; original f32 partial/LSE and f16 final output.', owners=locals())

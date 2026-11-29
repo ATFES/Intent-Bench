@@ -6,7 +6,6 @@ from intent.examples.kernels.streaming.attention_specialized import attention_si
 from intent.examples.kernels.streaming.splitk_reduce import splitk_attention_reduce
 from intent_bench.corpus._common.measurement import compile_single
 from intent_bench.model import PreparedCall
-from intent_bench.implementations.context import Tolerance
 
 def prepare(context):
     (batch, sequence, key_heads, head_group, dimension, split_size) = (32, 8192, 8, 4, 128, 256)
@@ -27,4 +26,4 @@ def prepare(context):
         partials.launch()
         reduction.launch()
     generated = PreparedCall(generated_launch, lambda : reduction.result().reshape(batch, 1, query_heads * dimension))
-    return checked_call(generated, Tolerance(atol=0.1, rtol=0.05), cuda_graph=False, note='同算法；source 使用 bf16 LSE 与近似除法', owners=locals())
+    return checked_call(generated, None, cuda_graph=False, note='同算法；source 使用 bf16 LSE 与近似除法', owners=locals())
