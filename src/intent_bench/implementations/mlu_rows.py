@@ -9,7 +9,6 @@ from ..model import Implementation, PreparedCall, EnvironmentUnavailable
 NAMES = (
     "cnnl",
     "intent:bangc",
-    "intent-v2:bangc",
     "intent-v2:bangc-direct",
     "intent-v2:bangc-double",
 )

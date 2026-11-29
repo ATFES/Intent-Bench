@@ -53,22 +53,26 @@ def build(name):
             return intent_call(
                 make_kernel(weighted_rms_norm, env, impl.partition(":")[2]), args, device=env.device
             )
-        from intentdsl.examples import rms_norm
-        from ..implementations.intent_v2 import prepare as prepare_v2
-
-        return prepare_v2(rms_norm, args, env, backend=impl.partition(":")[2])
+        raise KeyError(impl)
 
     impls = {
         k: Implementation(k, lambda c, d, e, k=k: prepare(k, c, d, e))
-        for k in ("torch", "intent:triton", "intent-v2:triton", "intent:cutile","intent-v2:cutile")
+        for k in ("torch", "intent:triton", "intent:cutile")
     }
     from ..implementations.cpu_rows import register
+    from ..implementations.intent_v2 import registrations as v2_registrations
+
+    def _rms_def(_inp):
+        from intentdsl.examples import rms_norm
+
+        return rms_norm
 
     from ..references.aten_rows import registrations
     impls.update(registrations(name))
     impls.update(register(name))
     from ..implementations.mlu_rows import register as mlu_rows
     impls.update(mlu_rows(name))
+    impls.update(v2_registrations(_rms_def))
     return Workload(
         name,
         [

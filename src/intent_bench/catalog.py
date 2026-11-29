@@ -31,9 +31,11 @@ ATEN_NATIVE_OPERATIONS = {
 
 
 def catalog():
+    from .exits import v2_implementation_names
     from .implementations.v2_program import CATALOG, registrations
     from .side_workload import mappings
     sides = mappings()
+    v2_impls = v2_implementation_names()
     path=Path(__file__).with_name("catalog.json")
     rows=json.loads(path.read_text()) if path.exists() else []
     for row in rows:
@@ -45,7 +47,7 @@ def catalog():
         elif provider=='weft':
             row['implementations']=['weft','intent:weft']
             if row["kernel"]=="q4_k_projection":
-                row["implementations"].extend("intent-v2:"+b for b in ("triton","cutile","mojo","weft","bangc"))
+                row["implementations"].extend(v2_impls)
             row['source_runtime']='implementations/triton_weft_source.py'
         elif provider=='bangc':
             source='cnnl' if row['kernel'] in {'relu','fused_softmax','dense_gemm'} else 'reference:mojo' if row['kernel'] in {'causal_attention_f32','causal_linear_attention_f32'} else 'reference:cuda'
@@ -59,7 +61,7 @@ def catalog():
             row['implementations'].extend(registrations(row['kernel']))
         row['implementations'].extend(sides.get(row['name'], {}).get('alternatives', {}))
         if sides.get(row["name"],{}).get("v2_symbol"):
-            row["implementations"].extend("intent-v2:"+b for b in ("triton","cutile","mojo","weft","bangc"))
+            row["implementations"].extend(v2_impls)
     return rows
 
 

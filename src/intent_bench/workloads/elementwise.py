@@ -25,7 +25,7 @@ def _prepare(name, implementation, case, inputs, env):
         return PreparedCall(run, lambda: state["output"],scopes=("prepared_call","host_call"))
     import torch
     target = implementation.partition(":")[2]
-    gpu = implementation in {"triton", "cutile"} or target in {"triton", "cutile"}
+    gpu = implementation in {"triton", "cutile"} or implementation in {"intent:triton", "intent:cutile"}
     device = env.device
     if device == "auto":
         device = "cuda:0" if gpu or (implementation == "torch" and torch.cuda.is_available()) else "cpu"
@@ -40,10 +40,6 @@ def _prepare(name, implementation, case, inputs, env):
     if implementation in {"triton", "cutile"}:
         from ..implementations.gpu import prepare
         return prepare(name, implementation, x)
-    if implementation.startswith("intent-v2:"):
-        from intentdsl.examples import softmax, softmax_f32
-        from ..implementations.intent_v2 import prepare
-        return prepare(softmax_f32 if x.dtype == torch.float32 else softmax, (x,), env, backend=target)
     intent = intent_environment(env)
     if name == "softmax":
         from intent.examples.kernels.normalization.softmax import stable_softmax, stable_softmax_f16
@@ -72,9 +68,12 @@ def build(name="softmax"):
         impls.update(registrations(name))
         impls.update(register(name))
         from ..implementations.mlu_rows import register as mlu_rows
+        from ..implementations.intent_v2 import registrations as v2_registrations
+        def _softmax_def(inp):
+            from intentdsl.examples import softmax, softmax_f32
+            return softmax_f32 if inp[0].dtype == np.float32 else softmax
         impls.update(mlu_rows(name))
-        for key in ("intent-v2:triton","intent-v2:cutile"):
-            impls[key] = Implementation(key,lambda c,d,e,k=key: _prepare(name,k,c,d,e))
+        impls.update(v2_registrations(_softmax_def))
     return Workload(name, cases, inputs, impls, oracle=lambda case,args: _numpy(name,*args),
                     family="reduction" if name=="softmax" else "elementwise",
                     work=lambda case: {"bytes":2*case.parameters["rows"]*case.parameters["columns"]*np.dtype(case.parameters["dtype"]).itemsize})

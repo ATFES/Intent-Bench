@@ -10,8 +10,6 @@ def register(name):
             "ggml",
             "intent:weft",
             "intent:mojo",
-            "intent-v2:weft",
-            "intent-v2:mojo",
         )
     }
 
@@ -24,21 +22,6 @@ def prepare(name, impl, case, args, env):
 
         return ggml(name, case, args, env)
     is_soft = name == "softmax"
-    if impl.startswith("intent-v2:"):
-        from intentdsl.examples import rms_norm, softmax, softmax_f32
-        from .v2_program import bind_definition
-
-        backend = impl.split(":")[1]
-        target = env.options.get("compilerinfra", {})
-        definition = (softmax_f32 if args[0].dtype == np.float32 else softmax) if is_soft else rms_norm
-        return bind_definition(
-            definition,
-            backend,
-            args,
-            env,
-            "cpu",
-            extra_metadata={"candidate": target.get("candidate"), "operator_entry": "prepared_native_sequence"},
-        )
     symbol = (
         (
             "normalization.softmax:"

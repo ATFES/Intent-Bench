@@ -109,15 +109,8 @@ def _mutable_arguments(program):
 
 
 def _device(env, backend=None):
-    device = ("cpu" if backend in {"mojo", "weft", "ggml", "aten:cpu", "inductor:cpu", "vllm:cpu"} else
-              "mlu:0" if backend in {"bangc", "cnnl"} else "cuda:0") if env.device == "auto" else env.device
-    if backend in {"triton", "cutile", "cub"} and not device.startswith("cuda:"):
-        raise EnvironmentUnavailable(f"{backend} requires a CUDA execution environment")
-    if backend in {"mojo", "weft", "ggml", "aten:cpu"} and device != "cpu":
-        raise EnvironmentUnavailable(f"{backend} requires a CPU execution environment")
-    if backend in {"bangc", "cnnl"} and not device.startswith("mlu:"):
-        raise EnvironmentUnavailable(f"{backend} requires an MLU execution environment")
-    return device
+    from ..exits import resolve_backend_device
+    return resolve_backend_device(env, backend)
 
 
 def _intent(name, backend, values, env):

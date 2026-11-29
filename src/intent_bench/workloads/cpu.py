@@ -53,10 +53,10 @@ def build(name):
         return prepare(name,case,x,env)
     implementations={"numpy":Implementation("numpy",numpy_prepare),"mojo":Implementation("mojo",mojo_prepare)}
     if name=="histogram":
-        from .programs import _device
+        from ..exits import resolve_backend_device, v2_exit_names
         from ..implementations.v2_program import bind
         def prepare_bins(backend,case,x,env):
-            device=_device(env,backend); indices=x["indices"]
+            device=resolve_backend_device(env,backend,is_v2_exit=True); indices=x["indices"]
             if device!="cpu":
                 import torch
                 if device.startswith("mlu"):import torch_mlu
@@ -66,7 +66,7 @@ def build(name):
                 get=result.result;result.result=lambda:get().cpu().numpy()
             return result
         from functools import partial
-        for backend in ("weft","mojo","triton","cutile","bangc"):
+        for backend in v2_exit_names():
             key="intent-v2:"+backend;implementations[key]=Implementation(key,partial(prepare_bins,backend))
     from ..references.aten_rows import registrations
     implementations.update(registrations("cpu/" + name))

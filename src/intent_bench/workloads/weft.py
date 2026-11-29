@@ -103,10 +103,10 @@ def build(row):
     implementations={'weft':Implementation('weft',source),'intent:weft':Implementation('intent:weft',generated)}
     if projection and not ime:
         from functools import partial
+        from ..exits import resolve_backend_device, v2_exit_names
         from ..implementations.v2_program import bind
-        from .programs import _device
         def projection_call(backend,case,args,env):
-            device=_device(env,backend)
+            device=resolve_backend_device(env,backend,is_v2_exit=True)
             if device=="cpu":
                 check_execution(env,False)
             else:
@@ -116,7 +116,7 @@ def build(row):
             return bind("q4_projection",backend,args,env,device)
         from ..references.aten_rows import registrations
         implementations.update(registrations(row["name"]))
-        for backend in ("triton","cutile","mojo","weft","bangc"):
+        for backend in v2_exit_names():
             key="intent-v2:"+backend
             implementations[key]=Implementation(key,partial(projection_call,backend))
     return Workload(row['name'],[Case(row['case'],{'profile':'original'})],inputs,

@@ -18,7 +18,7 @@ import compilerinfra_bench
 import intent_bench
 from intent_bench.cli import main
 main(['list', '--json'])
-assert not set(('intent','torch','triton','cuda')) & sys.modules.keys()
+assert not set(('intent','intentdsl','torch','triton','cuda')) & sys.modules.keys()
 
 # Skeleton package must have zero product imports; suite must not import compiler internals.
 skeleton_root = pathlib.Path(compilerinfra_bench.__file__).resolve().parent

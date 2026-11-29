@@ -29,6 +29,14 @@ def describe_workload(name):
 
 def describe_implementation(name):
     """Explain project implementation names without selecting a default opponent."""
+    if name.startswith('intent-v2:'):
+        from .exits import product_exits
+        target = name.partition(':')[2]
+        exits = product_exits()
+        spec = exits.get(target) or exits.get(target.split('-', 1)[0])
+        if spec is not None:
+            return {'name': name, 'kind': 'intent-v2', 'target': target, 'device_kind': spec.device_kind,
+                    'description': spec.description or f'IntentDSL V2 exit {target} ({spec.device_kind}).'}
     if name.startswith('intent:'):
         target = name.partition(':')[2]
         return {'name': name, 'kind': 'intent', 'target': target,

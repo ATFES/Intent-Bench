@@ -106,17 +106,17 @@ def build(row,entries):
         impls[name]=Implementation(name,lambda case,seed,env,name=name,entry=entry:
             prepare(name,provider,case,seed,env,entry))
     if entries.get("v2_symbol"):
+        from .exits import resolve_backend_device, v2_exit_names
         from .implementations.v2_program import bind
-        from .workloads.programs import _device
         def v2(case, payload, env, backend):
-            device = _device(env, backend)
+            device = resolve_backend_device(env, backend, is_v2_exit=True)
             if device.startswith("mlu:"):
                 import torch_mlu
             args = [v.to(device) if hasattr(v, "to") else v for v in payload.arguments]
             if adapter := entries.get("v2_arguments"):
                 args = load(adapter)(*args)
             return bind(entries["v2_symbol"], backend, args, env, device)
-        for backend in ("triton","cutile","mojo","weft","bangc"):
+        for backend in v2_exit_names():
             name = "intent-v2:"+backend
             impls[name] = Implementation(name,lambda case,payload,env,b=backend:v2(case,payload,env,b))
             legacy="intent:"+backend

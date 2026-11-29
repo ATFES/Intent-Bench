@@ -37,9 +37,8 @@ def build(name):
         if kernel in FACTORIES:
             from .structured import cpu_workload
             return cpu_workload(row, FACTORIES[kernel])
-    if provider in {"triton","cutile","mojo","bangc"}:
-        from .side_workload import mappings,build as side_workload
-        sides=mappings()
-        if name in sides:
-            return side_workload(row,sides[name])
+    from .side_workload import mappings,build as side_workload
+    sides=mappings()
+    if name in sides:
+        return side_workload(row,sides[name])
     raise KeyError(f'no adapter registered for {name}')

@@ -8,17 +8,10 @@ import numpy as np
 
 from compilerinfra_bench import IndexLookupSpec
 
+from ..exits import resolve_backend_device, v2_implementation_names
 from ..implementations.prepared import attach_device_timer
 from ..implementations.v2_program import bind as bind_v2
 from ..model import Case, EnvironmentUnavailable, Implementation, PreparedCall, Workload
-
-V2_EXITS = (
-    "intent-v2:triton",
-    "intent-v2:cutile",
-    "intent-v2:mojo",
-    "intent-v2:weft",
-    "intent-v2:bangc",
-)
 
 BASELINES = {
     "sliding_window_attention": ("cutile", "torch", "aten:cpu"),
@@ -40,11 +33,12 @@ FAMILIES = {
 
 
 def registrations():
+    v2_exits = v2_implementation_names()
     return {
         name: {
             "name": "group7/" + name,
             "family": FAMILIES[name],
-            "implementations": [*BASELINES[name], *V2_EXITS],
+            "implementations": [*BASELINES[name], *v2_exits],
         }
         for name in BASELINES
     }
@@ -65,25 +59,7 @@ def _f16_tensor(rng, shape, scale=1.0):
 
 
 def _resolve_device(env, impl):
-    import torch
-
-    if impl in {"aten:cpu", "intent-v2:mojo", "intent-v2:weft"}:
-        if env.device not in {"auto", "cpu"}:
-            raise EnvironmentUnavailable(f"{impl} requires a CPU environment")
-        return "cpu"
-    if impl == "intent-v2:bangc":
-        device = "mlu:0" if env.device == "auto" else env.device
-        if not device.startswith("mlu:"):
-            raise EnvironmentUnavailable(f"{impl} requires an MLU environment")
-        return device
-    if impl in {"triton", "cutile", "inductor", "intent-v2:triton", "intent-v2:cutile"}:
-        device = "cuda:0" if env.device == "auto" else env.device
-        if not device.startswith("cuda:"):
-            raise EnvironmentUnavailable(f"{impl} requires a CUDA environment")
-        return device
-    if env.device == "auto":
-        return "cuda:0" if torch.cuda.is_available() else "cpu"
-    return env.device
+    return resolve_backend_device(env, impl)
 
 
 def _transfer(args, device):
@@ -534,7 +510,7 @@ def build(name):
 
     impls = {
         impl: Implementation(impl, partial(prepare, impl))
-        for impl in (*BASELINES[name], *V2_EXITS)
+        for impl in (*BASELINES[name], *v2_implementation_names())
     }
 
     from ..references.aten_rows import registrations

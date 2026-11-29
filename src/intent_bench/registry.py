@@ -17,10 +17,12 @@ class Registration:
 
 @cache
 def workloads():
+    from .exits import v2_implementation_names
     from .implementations.mojo import NAMES as CPU_NAMES
     from .workloads.mlu import NAMES as MLU_NAMES
     from .implementations.mlu_rows import NAMES as MLU_ROWS
     from .workloads.rvv import NAMES as RVV_NAMES
+    v2_impls = v2_implementation_names()
     values = {}
     def add(metadata, factory, argument):
         name = metadata["name"]
@@ -29,9 +31,9 @@ def workloads():
         values[name] = Registration(metadata, factory, argument)
     for name, family in (("softmax", "reduction"), ("relu", "pointwise")):
         add({"name":name, "family":family,
-             "implementations":["numpy","torch","triton","cutile","intent:triton","intent:cutile","intent:mojo"]+(["intent-v2:triton","intent-v2:cutile","intent-v2:weft","intent-v2:mojo","intent:weft","ggml",*MLU_ROWS] if name=="softmax" else [])},
+             "implementations":["numpy","torch","triton","cutile","intent:triton","intent:cutile","intent:mojo"]+(["intent:weft","ggml",*MLU_ROWS,*v2_impls] if name=="softmax" else [])},
             "intent_bench.workloads.elementwise:build", name)
-    add({"name":"weighted_rms_norm","family":"normalization","implementations":["torch","intent:triton","intent-v2:triton","intent:cutile","intent-v2:cutile","ggml","intent:weft","intent:mojo","intent-v2:weft","intent-v2:mojo",*MLU_ROWS]},
+    add({"name":"weighted_rms_norm","family":"normalization","implementations":["torch","intent:triton","intent:cutile","ggml","intent:weft","intent:mojo",*MLU_ROWS,*v2_impls]},
         "intent_bench.workloads.weighted_rms:build", "weighted_rms_norm")
     for row in catalog():
         add(row, "intent_bench.corpus_adapter:build", row["name"])
@@ -53,7 +55,8 @@ def workloads():
         ("rvv", RVV_NAMES, ["ggml","intent:weft"]),
     ):
         for name in names:
-            add({"name":group+"/"+name, "family":group, "implementations":implementations},
+            extra = v2_impls if group == "cpu" and name == "histogram" else []
+            add({"name":group+"/"+name, "family":group, "implementations":[*implementations, *extra]},
                 f"intent_bench.workloads.{group}:build", name)
     from .workloads.group7_gpu import registrations as group7_gpu_registrations
     for arg, meta in group7_gpu_registrations().items():

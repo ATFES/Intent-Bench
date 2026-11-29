@@ -4,6 +4,7 @@ import re
 
 from compilerinfra_bench import SentinelGuard, seed_sentinel
 
+from ..exits import resolve_backend_device, v2_exit_names
 from ..model import Implementation, PreparedCall
 
 
@@ -45,14 +46,12 @@ def registrations(name):
         "intent-v2:" + backend: Implementation(
             "intent-v2:" + backend, partial(prepare, name, backend)
         )
-        for backend in ("triton", "cutile", "mojo", "weft", "bangc")
+        for backend in v2_exit_names()
     }
 
 
 def prepare(name, backend, case, values, env):
-    from ..workloads.programs import _device
-
-    device = _device(env, backend)
+    device = resolve_backend_device(env, backend, is_v2_exit=True)
     if name in CATALOG:
         args = values.arguments
         if device != "cpu":
