@@ -102,3 +102,93 @@ def test_latency_comparison_uses_dispersion_within_and_between_rounds():
     assert compare_latency([([13] * 5, [10] * 5)]).classification == "slower"
     assert compare_latency([([6] * 5, [8] * 5)], short_limit=8, resolution=2.1).classification == "tie"
     assert compare_latency([([5], [10])]) is None
+
+
+def test_pre_2_3_torch_without_unsigned_dtypes_and_boundary_errors(monkeypatch):
+    import torch
+    from compilerinfra_bench import SentinelGuard, evaluate_outputs
+
+    for attr in ("uint16", "uint32", "uint64", "float8_e4m3fn"):
+        if hasattr(torch, attr):
+            monkeypatch.delattr(torch, attr)
+
+    t16 = torch.tensor([1.0, -2.5], dtype=torch.float16)
+    assert evaluate_outputs(t16, t16).passed
+    u32 = np.array([0, 2**32 - 1], dtype=np.uint32)
+    assert evaluate_outputs(u32, u32).passed
+    u64 = np.array([0, 2**64 - 1], dtype=np.uint64)
+    assert evaluate_outputs(u64, u64).passed
+
+    guard = SentinelGuard()
+    buf = guard.allocate_torch((4,), "f16", "cpu")
+    buf.zero_()
+    assert guard.verify() == (2, None)
+    with pytest.raises(TypeError, match="not supported by torch"):
+        guard.allocate_torch((4,), "u16", "cpu")
+    with pytest.raises(TypeError, match="unsupported torch.Tensor dtype"):
+        evaluate_outputs(torch.ones(2, dtype=torch.complex64), torch.ones(2, dtype=torch.complex64))
+
+
+def test_oracle_capture_transfers_numerical_permissions(tmp_path):
+    from types import SimpleNamespace
+    from intent_bench.oracle import validate_captured
+
+    subnormal = np.float32(1e-40)
+    flushed = np.array([0.0, 0.0], dtype=np.float32)
+    exact = np.array([subnormal, subnormal], dtype=np.float32)
+
+    def prepare(case, args, env):
+        return PreparedCall(
+            lambda: None,
+            lambda: flushed.copy(),
+            permissions=lambda: {"denormal_mode": "preserve-sign", "allow_subnormal_ftz": True},
+        )
+
+    bench = Workload(
+        "examples/custom.py:bench",
+        [Case("ftz")],
+        lambda c, s: (exact.copy(),),
+        {"cand": Implementation("cand", prepare)},
+        oracle=lambda c, a: exact.copy(),
+    )
+    oracle_dir = tmp_path / "oracle"
+    row, = benchmark(bench, measurement=Measurement(enabled=False), oracle_output=oracle_dir)
+    assert row.metadata["numerical_permissions"]["allow_subnormal_ftz"] is True
+
+    monkeypatch_bench_load = lambda req_workload: bench
+    import intent_bench.loading as loading_mod
+
+    orig_load = loading_mod.load_workload
+    loading_mod.load_workload = monkeypatch_bench_load
+    try:
+        req = SimpleNamespace(workload="subnormal_ftz", environment=Environment(name="cpu", device="cpu"))
+        without_perms = validate_captured(
+            req,
+            tmp_path,
+            [
+                {
+                    "case": row.case,
+                    "implementation": row.implementation,
+                    "capture": row.metadata["oracle_capture"],
+                    "permissions": {},
+                }
+            ],
+        )
+        validated = validate_captured(
+            req,
+            tmp_path,
+            [
+                {
+                    "case": row.case,
+                    "implementation": row.implementation,
+                    "capture": row.metadata["oracle_capture"],
+                    "permissions": row.metadata.get("numerical_permissions", {}),
+                }
+            ],
+        )
+    finally:
+        loading_mod.load_workload = orig_load
+
+    assert without_perms[0]["numerical_verdict"]["next_action"].startswith("bug_candidate:")
+    assert validated[0]["numerical_verdict"]["next_action"].startswith("numerical_permission:")
+    assert validated[0]["numerical_verdict"]["permissions"]["allow_subnormal_ftz"] is True

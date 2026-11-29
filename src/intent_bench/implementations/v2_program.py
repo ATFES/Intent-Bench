@@ -156,25 +156,40 @@ def author_arguments(values, device):
         return [x.to_numpy() if isinstance(x, Array) else x for x in values["arguments"]]
     import torch
 
-    dtypes = {
-        "f16": torch.float16,
-        "bf16": torch.bfloat16,
-        "f32": torch.float32,
-        "i32": torch.int32,
-        "i64": torch.int64,
-        "i8": torch.int8,
-        "u8": torch.uint8,
+    attr_map = {
+        "f16": "float16",
+        "bf16": "bfloat16",
+        "f32": "float32",
+        "f64": "float64",
+        "f8e4m3fn": "float8_e4m3fn",
+        "f8e5m2": "float8_e5m2",
+        "i32": "int32",
+        "i64": "int64",
+        "i16": "int16",
+        "i8": "int8",
+        "u8": "uint8",
+        "u16": "uint16",
+        "u32": "uint32",
+        "u64": "uint64",
     }
-    if any(isinstance(x, Array) and x.dtype == "f8e4m3fn" for x in values["arguments"]):
-        dtypes["f8e4m3fn"] = torch.float8_e4m3fn
+
+    def resolve_torch_dtype(name: str):
+        attr = attr_map.get(name)
+        dt = getattr(torch, attr, None) if attr is not None else None
+        if not isinstance(dt, torch.dtype):
+            raise TypeError(
+                f"Intent Array dtype {name!r} is not supported by torch {torch.__version__} on {device}"
+            )
+        return dt
 
     def transfer(x):
         if not isinstance(x, Array):
             return x
-        if x.dtype == "f8e4m3fn":
+        dt = resolve_torch_dtype(x.dtype)
+        if x.dtype in {"f8e4m3fn", "f8e5m2"}:
             raw = transfer_to_device(torch.frombuffer(x.data, dtype=torch.uint8).reshape(x.shape), device)
-            return raw.view(dtypes[x.dtype])
-        cpu_tensor = torch.frombuffer(x.data, dtype=dtypes[x.dtype]).reshape(x.shape)
+            return raw.view(dt)
+        cpu_tensor = torch.frombuffer(x.data, dtype=dt).reshape(x.shape)
         return transfer_to_device(cpu_tensor, device)
 
     return [transfer(x) for x in values["arguments"]]

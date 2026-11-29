@@ -67,11 +67,20 @@ def write_tree(value, directory):
         elif (torch := sys.modules.get("torch")) is not None and isinstance(item, torch.Tensor):
             if item.layout != torch.strided or item.is_conj() or item.is_neg():
                 raise NotImplementedError("oracle transport requires ordinary strided tensor storage")
-            backing = item.untyped_storage()
-            raw = torch.empty(0, dtype=torch.uint8, device=item.device).set_(
-                backing, 0, (backing.nbytes(),), (1,)).cpu().numpy()
+            if hasattr(item, "untyped_storage"):
+                backing = item.untyped_storage()
+                nbytes = backing.nbytes()
+                ptr = backing.data_ptr()
+                raw = torch.empty(0, dtype=torch.uint8, device=item.device).set_(
+                    backing, 0, (nbytes,), (1,)
+                ).cpu().numpy()
+            else:
+                byte_storage = item.storage()._untyped()
+                nbytes = byte_storage.size()
+                ptr = byte_storage.data_ptr()
+                raw = torch.ByteTensor(byte_storage.cpu()).numpy()
             result.update(kind="torch", storage=storage(
-                ("torch", str(item.device), backing.data_ptr(), backing.nbytes()), raw),
+                ("torch", str(item.device), ptr, nbytes), raw),
                 dtype=str(item.dtype).removeprefix("torch."), shape=tuple(item.shape),
                 strides=tuple(s * item.element_size() for s in item.stride()),
                 offset=item.storage_offset() * item.element_size())
@@ -123,7 +132,11 @@ def read_tree(directory, *, tensor_device="cpu", host_arrays=False):
             else:
                 import torch
                 key = item["storage"]
-                dtype = getattr(torch, item["dtype"])
+                dtype = getattr(torch, item["dtype"], None)
+                if not isinstance(dtype, torch.dtype):
+                    raise TypeError(
+                        f"oracle transport: dtype {item['dtype']!r} is not supported by torch {torch.__version__}"
+                    )
                 width = torch.empty((), dtype=dtype).element_size()
                 if item["offset"] % width or any(s % width for s in item["strides"]):
                     raise ValueError("unaligned tensor storage geometry")

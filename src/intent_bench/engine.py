@@ -300,11 +300,27 @@ def benchmark(
                             if settings.throughput == "gbps" and "bytes" in work:
                                 row.metrics["gbps"] = work["bytes"] / row.median_ms / 1e6
                     row.stage = "correctness"
+                    perms = call.permissions() if callable(call.permissions) else (call.permissions or {})
+                    if perms:
+                        row.metadata["numerical_permissions"] = perms
                     if oracle_output is not None:
                         from .storage import write_tree
 
+                        capture_meta: dict[str, Any] = {
+                            "case": f"case-{case_index}",
+                            "actual": f"actual-{impl_index}",
+                        }
+                        if call.sentinel_guard is not None:
+                            sentinel_checked, sentinel_err = call.sentinel_guard.verify()
+                            capture_meta["sentinel"] = {
+                                "checked": int(sentinel_checked),
+                                "error": sentinel_err,
+                            }
+                        if call.tolerance is not None:
+                            write_tree(call.tolerance, captured / f"tolerance-{impl_index}")
+                            capture_meta["tolerance"] = f"tolerance-{impl_index}"
                         write_tree(call.result(), captured / f"actual-{impl_index}")
-                        row.metadata["oracle_capture"] = {"case": f"case-{case_index}", "actual": f"actual-{impl_index}"}
+                        row.metadata["oracle_capture"] = capture_meta
                     elif oracle_error is not None:
                         row.correctness = "reference_failed"
                         row.metadata["reference_error"] = f"{type(oracle_error).__name__}: {oracle_error}"
@@ -320,9 +336,6 @@ def benchmark(
                         ref_value = baseline_reference_output if use_baseline_ref else expected
                         ref_source = f"baseline:{baseline}" if use_baseline_ref else "oracle"
                         spec = resolve_tolerance_spec(workload, case, inputs, call.tolerance, oracle_spec)
-                        perms = call.permissions() if callable(call.permissions) else (call.permissions or {})
-                        if perms:
-                            row.metadata["numerical_permissions"] = perms
                         try:
                             canon_actual = apply_canonicalize(workload.canonicalize, raw_actual, case)
                             canon_ref = apply_canonicalize(workload.canonicalize, ref_value, case)

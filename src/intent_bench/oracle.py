@@ -136,7 +136,13 @@ def _align_actual(actual, expected):
                 "int64": "int64",
                 "uint64": "uint64",
             }
-            dtype = getattr(torch, aliases[actual.dtype.name])
+            if actual.dtype.name not in aliases:
+                raise TypeError(f"oracle alignment does not support numpy dtype {actual.dtype!r}")
+            dtype = getattr(torch, aliases[actual.dtype.name], None)
+            if not isinstance(dtype, torch.dtype):
+                raise TypeError(
+                    f"oracle alignment: dtype {actual.dtype.name!r} is not supported by torch {torch.__version__}"
+                )
             base = torch.from_numpy(raw).view(dtype)
             actual = base.as_strided(
                 actual.shape,
@@ -185,8 +191,18 @@ def validate_captured(request, root, participants):
             case, values, expected, fp64_expected, oracle_spec = references[captured["case"]]
             actual = read_tree(folder / captured["actual"])
             actual = _align_actual(actual, expected)
-            spec = resolve_tolerance_spec(workload, case, values, None, oracle_spec)
+            call_tolerance = read_tree(folder / captured["tolerance"]) if "tolerance" in captured else None
+            spec = resolve_tolerance_spec(workload, case, values, call_tolerance, oracle_spec)
             perms = participant.get("permissions") or {}
+            sentinel_info = captured.get("sentinel")
+            sentinel_proxy = None
+            if isinstance(sentinel_info, dict):
+                class _CapturedSentinel:
+                    @staticmethod
+                    def verify():
+                        return int(sentinel_info.get("checked", 0)), sentinel_info.get("error")
+
+                sentinel_proxy = _CapturedSentinel()
             canon_actual = apply_canonicalize(workload.canonicalize, actual, case)
             canon_ref = apply_canonicalize(workload.canonicalize, expected, case)
             canon_fp64 = apply_canonicalize(workload.canonicalize, fp64_expected, case)
@@ -197,6 +213,7 @@ def validate_captured(request, root, participants):
                 spec=spec,
                 permissions=perms,
                 reference_source="oracle",
+                sentinel_guard=sentinel_proxy,
                 check_signed_zero=workload.check_signed_zero,
             )
             row["numerical_verdict"] = verdict.to_dict()
