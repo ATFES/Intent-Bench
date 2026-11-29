@@ -1,70 +1,28 @@
-"""Declaration-only workload registration shared by discovery and execution."""
-from dataclasses import dataclass
+"""Declaration-only workload registration backed by compilerinfra_bench.SuiteRegistry."""
+
+from __future__ import annotations
+
 from functools import cache
-from .catalog import catalog, ADVANCED_OPERATIONS
+import importlib
+import pkgutil
 
+from compilerinfra_bench import SuiteRegistry
 
-@dataclass(frozen=True)
-class Registration:
-    metadata: dict
-    factory: str
-    argument: str
-
-    def build(self):
-        from .loading import load
-        return load(self.factory)(self.argument)
+from . import catalog as corpus_catalog
+from . import workloads as workloads_pkg
+from .exits import _BASELINE_DEVICE_KINDS
+from .loading import load
 
 
 @cache
-def workloads():
-    from .exits import v2_implementation_names
-    from .implementations.mojo import NAMES as CPU_NAMES
-    from .workloads.mlu import NAMES as MLU_NAMES
-    from .implementations.mlu_rows import NAMES as MLU_ROWS
-    from .workloads.rvv import NAMES as RVV_NAMES
-    v2_impls = v2_implementation_names()
-    values = {}
-    def add(metadata, factory, argument):
-        name = metadata["name"]
-        if name in values:
-            raise ValueError(f"duplicate workload registration: {name}")
-        values[name] = Registration(metadata, factory, argument)
-    for name, family in (("softmax", "reduction"), ("relu", "pointwise")):
-        add({"name":name, "family":family,
-             "implementations":["numpy","torch","triton","cutile","intent:triton","intent:cutile","intent:mojo"]+(["intent:weft","ggml",*MLU_ROWS,*v2_impls] if name=="softmax" else [])},
-            "intent_bench.workloads.elementwise:build", name)
-    add({"name":"weighted_rms_norm","family":"normalization","implementations":["torch","intent:triton","intent:cutile","ggml","intent:weft","intent:mojo",*MLU_ROWS,*v2_impls]},
-        "intent_bench.workloads.weighted_rms:build", "weighted_rms_norm")
-    for row in catalog():
-        add(row, "intent_bench.corpus_adapter:build", row["name"])
-    from .workloads.programs import BASELINES as PROGRAM_BASELINES, backends as program_backends
-    providers = tuple("intent:" + backend for backend in program_backends())
-    from .implementations.v2_program import registrations
-    for name,baselines in PROGRAM_BASELINES.items():
-        meta = {"name":"program/"+name, "family":"program",
-                "description":"Installed author program with its original inputs and complete call",
-                "implementation_descriptions":dict(baselines),
-                "implementations":[*baselines,*providers,*registrations(name)]}
-        if name != "batched_gemm":
-            meta["case"] = "author"
-        add(meta, "intent_bench.workloads.programs:build", name)
-    for group, names, implementations in (
-        ("advanced", ADVANCED_OPERATIONS, ["torch","mojo","intent:mojo"]),
-        ("cpu", CPU_NAMES, ["numpy","mojo"]),
-        ("mlu", MLU_NAMES, ["cnnl","intent:bangc"]),
-        ("rvv", RVV_NAMES, ["ggml","intent:weft"]),
-    ):
-        for name in names:
-            extra = v2_impls if group == "cpu" and name == "histogram" else []
-            add({"name":group+"/"+name, "family":group, "implementations":[*implementations, *extra]},
-                f"intent_bench.workloads.{group}:build", name)
-    from .workloads.group7_gpu import registrations as group7_gpu_registrations
-    for arg, meta in group7_gpu_registrations().items():
-        add(meta, "intent_bench.workloads.group7_gpu:build", arg)
-    from .workloads.group7_cpu import registrations as group7_cpu_registrations
-    for arg, meta in group7_cpu_registrations().items():
-        add(meta, "intent_bench.workloads.group7_cpu:build", arg)
-    from .workloads.group7_dsa import registrations as group7_dsa_registrations
-    for arg, meta in group7_dsa_registrations().items():
-        add(meta, "intent_bench.workloads.group7_dsa:build", arg)
-    return values
+def workloads() -> SuiteRegistry:
+    suite = SuiteRegistry(loader=load, baseline_device_kinds=_BASELINE_DEVICE_KINDS)
+    corpus_catalog.register(suite)
+    for mod_info in sorted(pkgutil.iter_modules(workloads_pkg.__path__), key=lambda m: m.name):
+        if mod_info.name.startswith("_"):
+            continue
+        mod = importlib.import_module(f"{workloads_pkg.__name__}.{mod_info.name}")
+        reg_fn = getattr(mod, "register", None)
+        if callable(reg_fn):
+            reg_fn(suite)
+    return suite

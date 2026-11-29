@@ -64,6 +64,18 @@ def reference(name,args):
     return advanced.flash_attention_causal(*args)
 
 
+def register(suite):
+    for name in NAMES:
+        suite.register(
+            name="advanced/" + name,
+            family="advanced",
+            factory="intent_bench.workloads.advanced:build",
+            argument=name,
+            implementations=["torch", "mojo", "intent:mojo"],
+            oracle=f"intent_bench.workloads.advanced:reference({name})",
+        )
+
+
 def build(name):
     if name not in NAMES:raise KeyError(name)
     def prepare(case,args,env):

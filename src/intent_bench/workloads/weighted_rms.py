@@ -30,6 +30,31 @@ def reference(case, data):
     return (x * np.reciprocal(np.sqrt((x * x).sum(-1, keepdims=True) * inv + eps))) * w
 
 
+def register(suite):
+    from ..exits import v2_implementation_names
+    from ..implementations.mlu_rows import NAMES as MLU_ROWS
+    from ..references.aten_rows import registrations as aten_rows
+
+    suite.register(
+        name="weighted_rms_norm",
+        family="normalization",
+        factory="intent_bench.workloads.weighted_rms:build",
+        argument="weighted_rms_norm",
+        implementations=[
+            "torch",
+            "intent:triton",
+            "intent:cutile",
+            "ggml",
+            "intent:weft",
+            "intent:mojo",
+            *aten_rows("weighted_rms_norm").keys(),
+            *MLU_ROWS,
+            *v2_implementation_names(),
+        ],
+        oracle="intent_bench.workloads.weighted_rms:reference",
+    )
+
+
 def build(name):
     def prepare(impl, case, data, env):
         args = tensors(data, env.device)

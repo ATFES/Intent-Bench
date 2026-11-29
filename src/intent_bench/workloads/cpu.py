@@ -42,6 +42,24 @@ def reference(name,case,x):
     raise ValueError(name)
 
 
+def register(suite):
+    from ..exits import v2_implementation_names
+    from ..references.aten_rows import registrations as aten_rows
+
+    v2_impls = v2_implementation_names()
+    for name in NAMES:
+        wname = "cpu/" + name
+        extra = v2_impls if name == "histogram" else []
+        suite.register(
+            name=wname,
+            family="cpu",
+            factory="intent_bench.workloads.cpu:build",
+            argument=name,
+            implementations=["numpy", "mojo", *aten_rows(wname).keys(), *extra],
+            oracle=f"intent_bench.workloads.cpu:reference({name})",
+        )
+
+
 def build(name):
     if name not in NAMES:raise KeyError(name)
     def numpy_prepare(case,x,env):

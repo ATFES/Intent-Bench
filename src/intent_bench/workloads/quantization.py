@@ -1,31 +1,16 @@
-"""Group 7 DSA-authored workloads, independent mathematical oracles, and mature baselines."""
+"""Quantized projection and block-scaled matrix multiplication workloads."""
 
 from __future__ import annotations
 
-from functools import partial
-import struct
+import sys
 import numpy as np
 
-from ..exits import resolve_backend_device, v2_implementation_names
-from ..implementations.prepared import attach_device_timer
-from ..implementations.v2_program import bind as bind_v2
-from ..model import Case, EnvironmentUnavailable, Implementation, PreparedCall, Workload
-
-BASELINES = {
-    "q6k_gemv": ("ggml", "inductor", "aten:cpu", "torch"),
-    "mxfp4_gemm": ("inductor", "aten:cpu", "torch"),
-    "awq_int4_gemm": ("inductor", "aten:cpu", "torch"),
-    "depthwise_conv2d": ("inductor", "aten:cpu", "torch"),
-    "gemm_nt": ("inductor", "aten:cpu", "torch"),
-}
-
-FAMILIES = {
-    "q6k_gemv": "quantized",
-    "mxfp4_gemm": "quantized",
-    "awq_int4_gemm": "quantized",
-    "depthwise_conv2d": "convolution",
-    "gemm_nt": "linalg",
-}
+from ..model import Case, PreparedCall
+from ._domain_common import (
+    build_group7_workload,
+    register_group7_domain,
+    transfer_tensors,
+)
 
 AWQ_SHIFTS = (0, 16, 4, 20, 8, 24, 12, 28)
 E2M1_TABLE = np.array(
@@ -51,30 +36,48 @@ E2M1_TABLE = np.array(
 )
 
 
-def registrations():
-    v2_exits = v2_implementation_names()
+def _spec(*, family: str, baselines: tuple[str, ...], oracle: str, cases):
+    frame = sys._getframe(1)
     return {
-        name: {
-            "name": "group7/" + name,
-            "family": FAMILIES[name],
-            "implementations": [*BASELINES[name], *v2_exits],
-        }
-        for name in BASELINES
+        "family": family,
+        "baselines": baselines,
+        "oracle": oracle,
+        "cases": cases,
+        "default_baseline": None,
+        "source_file": frame.f_code.co_filename,
+        "source_line": frame.f_lineno,
     }
 
 
-def _resolve_device(env, impl):
-    return resolve_backend_device(env, impl)
+SPECS = {
+    "q6k_gemv": _spec(
+        family="quantized",
+        baselines=("ggml", "inductor", "aten:cpu", "torch"),
+        oracle="intent_bench.workloads.quantization:_oracle",
+        cases=lambda: [Case("4096x4096-q6k", dict(n=4096, k=4096))],
+    ),
+    "mxfp4_gemm": _spec(
+        family="quantized",
+        baselines=("inductor", "aten:cpu", "torch"),
+        oracle="intent_bench.workloads.quantization:_oracle",
+        cases=lambda: [Case("512x4096x4096-mxfp4", dict(m=512, n=4096, k=4096))],
+    ),
+    "awq_int4_gemm": _spec(
+        family="quantized",
+        baselines=("inductor", "aten:cpu", "torch"),
+        oracle="intent_bench.workloads.quantization:_oracle",
+        cases=lambda: [
+            Case(
+                "256x4096x4096-g128-awq",
+                dict(m=256, n=4096, k=4096, group_size=128),
+            )
+        ],
+    ),
+}
 
 
-def _transfer(args, device):
-    import torch
-
-    if device.startswith("mlu:"):
-        import torch_mlu  # noqa: F401
-    return tuple(
-        x.to(device).contiguous() if isinstance(x, torch.Tensor) else x for x in args
-    )
+def register(suite):
+    register_group7_domain(suite, factory="intent_bench.workloads.quantization:build", specs=SPECS)
 
 
 def _inputs(name, case, seed):
@@ -87,7 +90,6 @@ def _inputs(name, case, seed):
         n, k = p["n"], p["k"]
         g = k // 256
         records = rng.integers(0, 256, size=(n, g, 210), dtype=np.uint8)
-        # Signed int8 sub-block scales in [-16, 16] and IEEE f16 super-block scale d in [0.002, 0.01].
         scales_i8 = rng.integers(-16, 17, size=(n, g, 16), dtype=np.int8)
         records[:, :, 192:208] = scales_i8.view(np.uint8)
         d_f16 = rng.uniform(0.002, 0.01, size=(n, g)).astype("<f2")
@@ -100,7 +102,6 @@ def _inputs(name, case, seed):
         g = k // 32
         a = rng.integers(0, 256, size=(m, g, 16), dtype=np.uint8)
         b = rng.integers(0, 256, size=(g, 16, n), dtype=np.uint8)
-        # Realistic E8M0 shared exponents in [123, 129] (2^-4 .. 2^2).
         sa = rng.integers(123, 130, size=(m, g), dtype=np.uint8)
         sb = rng.integers(123, 130, size=(g, n), dtype=np.uint8)
         return (
@@ -130,23 +131,6 @@ def _inputs(name, case, seed):
             torch.from_numpy(qz.view(np.int32)),
         )
 
-    if name == "depthwise_conv2d":
-        b, c, h, w = p["batch"], p["channels"], p["height"], p["width"]
-        x = rng.standard_normal((b, c, h, w), dtype=np.float32) * 0.5
-        weight = rng.standard_normal((c, 3, 3), dtype=np.float32) * 0.3
-        bias = rng.standard_normal((c,), dtype=np.float32) * 0.1
-        return (
-            torch.from_numpy(x),
-            torch.from_numpy(weight),
-            torch.from_numpy(bias),
-        )
-
-    if name == "gemm_nt":
-        m, n, k = p["m"], p["n"], p["k"]
-        lhs = (rng.standard_normal((m, k), dtype=np.float32) * 0.25).astype(np.float16)
-        rhs = (rng.standard_normal((n, k), dtype=np.float32) * 0.25).astype(np.float16)
-        return (torch.from_numpy(lhs), torch.from_numpy(rhs))
-
     raise KeyError(name)
 
 
@@ -156,13 +140,7 @@ def _dequant_q6k_spec(records_np: np.ndarray) -> np.ndarray:
     ql = records_np[:, :, 0:128]
     qh = records_np[:, :, 128:192]
     scales = records_np[:, :, 192:208].view(np.int8).astype(np.float64)
-    d = (
-        records_np[:, :, 208:210]
-        .copy()
-        .view("<f2")
-        .reshape(n, g)
-        .astype(np.float64)
-    )
+    d = records_np[:, :, 208:210].copy().view("<f2").reshape(n, g).astype(np.float64)
     out = np.empty((n, g, 256), dtype=np.float64)
     for half in range(2):
         ql_h = ql[:, :, 64 * half : 64 * (half + 1)]
@@ -198,7 +176,6 @@ def _e8m0_to_f64(exp_u8: np.ndarray) -> np.ndarray:
 
 def _oracle(name, case, data):
     import torch
-    import torch.nn.functional as F
 
     is_fp64 = torch.empty((), dtype=torch.float32).dtype == torch.float64
 
@@ -260,25 +237,15 @@ def _oracle(name, case, data):
             z_u4[:, :, lane] = ((qz_u32 >> np.uint32(sh)) & np.uint32(0xF)).astype(np.int32)
         w_u4 = w_u4.reshape(g, group_size, n)
         z_u4 = z_u4.reshape(g, 1, n)
-        # Preserve author's explicit FP16 weight dequantization narrowing.
         w_f16 = ((w_u4 - z_u4).astype(np.float32) * scales_np[:, None, :].astype(np.float32)).astype(np.float16)
         w_mat = torch.from_numpy(w_f16.reshape(k, n)).to(x_t.device)
         return (x_t.float() @ w_mat.float()).to(torch.float16)
-
-    if name == "depthwise_conv2d":
-        x, weight, bias = data
-        return F.conv2d(x, weight[:, None, :, :], bias, padding=1, groups=x.shape[1])
-
-    if name == "gemm_nt":
-        lhs, rhs = data
-        return (lhs.float() @ rhs.float().T).to(torch.float16)
 
     raise KeyError(name)
 
 
 def _prepare_baseline(name, impl, case, data, env, device):
     import torch
-    import torch.nn.functional as F
 
     if impl == "ggml" and name == "q6k_gemv":
         from ..implementations.native_libraries import ggml
@@ -295,7 +262,7 @@ def _prepare_baseline(name, impl, case, data, env, device):
         packed.result = lambda: torch.from_numpy(orig_result()).reshape(-1)
         return packed
 
-    args = _transfer(data, device)
+    args = transfer_tensors(data, device)
     state: dict[str, object] = {}
 
     if name == "q6k_gemv":
@@ -384,7 +351,7 @@ def _prepare_baseline(name, impl, case, data, env, device):
 
     if name == "awq_int4_gemm":
         x, qweight, scales, qzeros = args
-        k, np_cols = qweight.shape
+        k, _ = qweight.shape
         g, n = scales.shape
         group_size = k // g
         shifts = torch.tensor(AWQ_SHIFTS, device=device, dtype=torch.int32)
@@ -414,90 +381,14 @@ def _prepare_baseline(name, impl, case, data, env, device):
             },
         )
 
-    if name == "depthwise_conv2d":
-        x, weight, bias = args
-        c = x.shape[1]
-        w4d = weight.unsqueeze(1).contiguous()
-
-        def eager_dw(x_in, w_in, b_in):
-            return F.conv2d(x_in, w_in, b_in, stride=1, padding=1, groups=c)
-
-        fn = torch.compile(eager_dw) if impl == "inductor" else eager_dw
-
-        def launch():
-            state["out"] = fn(x, w4d, bias)
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=(args, w4d),
-            metadata={
-                "library": f"PyTorch {'Inductor' if impl == 'inductor' else 'ATen/cuDNN/CNNL'} depthwise conv2d ({device})"
-            },
-        )
-
-    if name == "gemm_nt":
-        lhs, rhs = args
-
-        def eager_linear(a_in, b_in):
-            return F.linear(a_in, b_in)
-
-        fn = torch.compile(eager_linear) if impl == "inductor" else eager_linear
-
-        def launch():
-            state["out"] = fn(lhs, rhs)
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=args,
-            metadata={
-                "library": f"PyTorch {'Inductor' if impl == 'inductor' else 'ATen/cuBLASLt/CNNL'} F.linear ({device})"
-            },
-        )
-
     raise KeyError((name, impl))
 
 
 def build(name):
-    cases_map = {
-        "q6k_gemv": [Case("4096x4096-q6k", dict(n=4096, k=4096))],
-        "mxfp4_gemm": [Case("512x4096x4096-mxfp4", dict(m=512, n=4096, k=4096))],
-        "awq_int4_gemm": [
-            Case(
-                "256x4096x4096-g128-awq",
-                dict(m=256, n=4096, k=4096, group_size=128),
-            )
-        ],
-        "depthwise_conv2d": [
-            Case(
-                "8x128x56x56-k3-f32",
-                dict(batch=8, channels=128, height=56, width=56),
-            )
-        ],
-        "gemm_nt": [Case("2048x2048x2048-f16", dict(m=2048, n=2048, k=2048))],
-    }
-    def prepare(impl, case, data, env):
-        device = _resolve_device(env, impl)
-        if impl.startswith("intent-v2:"):
-            backend = impl.partition(":")[2]
-            return bind_v2(name, backend, _transfer(data, device), env, device)
-        return attach_device_timer(
-            _prepare_baseline(name, impl, case, data, env, device)
-        )
-
-    impls = {
-        impl: Implementation(impl, partial(prepare, impl))
-        for impl in (*BASELINES[name], *v2_implementation_names())
-    }
-
-    return Workload(
-        "group7/" + name,
-        cases_map[name],
-        partial(_inputs, name),
-        impls,
-        oracle=partial(_oracle, name),
-        family=FAMILIES[name],
+    return build_group7_workload(
+        name,
+        specs=SPECS,
+        inputs_fn=_inputs,
+        oracle_fn=_oracle,
+        prepare_baseline_fn=_prepare_baseline,
     )

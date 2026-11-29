@@ -9,6 +9,22 @@ def q8_reference(case,inputs):
     return q8_records(inputs[1]).ravel()
 
 
+def register(suite):
+    for name in NAMES:
+        suite.register(
+            name="rvv/" + name,
+            family="rvv",
+            factory="intent_bench.workloads.rvv:build",
+            argument=name,
+            implementations=["ggml", "intent:weft"],
+            oracle=(
+                "intent_bench.workloads.rvv:q8_reference"
+                if name == "q8_quantize"
+                else f"intent_bench.workloads.rvv:build({name}).oracle"
+            ),
+        )
+
+
 def build(name):
     if name not in NAMES:raise KeyError(name)
     cases=[Case("decode",{"m":1,"n":128,"k":1024}),Case("prefill",{"m":128,"n":128,"k":1024})]

@@ -8,7 +8,7 @@ from intent_bench.results import compare, table
 
 def test_retention_call_reads_gamma_at_launch():
     torch = pytest.importorskip("torch")
-    from intent_bench.workloads.group7_cpu import _prepare_baseline
+    from intent_bench.workloads.attention import _prepare_baseline
 
     x = torch.ones((1, 3, 1, 1), dtype=torch.bfloat16)
     gamma = torch.tensor([0.5])

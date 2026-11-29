@@ -473,6 +473,53 @@ def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz
     return replace(context.invocation, result=lambda: _tree(output, observe))
 
 
+def register(suite):
+    import inspect
+    from ..implementations.v2_program import registrations as v2_registrations
+
+    src_file = inspect.getsourcefile(register) or __file__
+    lines = open(src_file, encoding="utf-8").read().splitlines()
+    line_map = {}
+    for idx, text in enumerate(lines, 1):
+        stripped = text.strip()
+        if stripped.startswith('"') and '": {' in stripped:
+            key = stripped.split('"', 2)[1]
+            if key in BASELINES and key not in line_map:
+                line_map[key] = idx
+
+    providers = tuple("intent:" + backend for backend in backends())
+    aten_source_set = {
+        "layer_norm", "softmax", "adamw", "histogram", "batch_norm",
+        "causal_convolution", "nonzero", "mamba_chunk_state", "ragged_gemm", "q4_projection",
+        "dropout", "jagged_mean", "moe_alignment", "csr_spmv", "paged_decode", "causal_linear_attention",
+        "attention", "gated_delta",
+    }
+    for name, baselines in BASELINES.items():
+        extra_aten = ("aten:source",) if name in aten_source_set else ()
+        extra_meta = {
+            "description": "Installed author program with its original inputs and complete call",
+            "implementation_descriptions": dict(baselines),
+        }
+        if name != "batched_gemm":
+            extra_meta["case"] = "author"
+        oracle_id = (
+            "intent_bench.workloads.programs:histogram_oracle"
+            if name == "histogram"
+            else f"intent_bench.workloads.programs:_reference({name}, oracle)"
+        )
+        suite.register(
+            name="program/" + name,
+            family="program",
+            factory="intent_bench.workloads.programs:build",
+            argument=name,
+            implementations=[*baselines, *extra_aten, *providers, *v2_registrations(name)],
+            oracle=oracle_id,
+            source_file=src_file,
+            source_line=line_map.get(name, 11),
+            extra_metadata=extra_meta,
+        )
+
+
 def build(name):
     if name not in BASELINES:
         raise KeyError(name)

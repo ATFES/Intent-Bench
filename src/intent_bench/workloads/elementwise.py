@@ -53,6 +53,43 @@ def _prepare(name, implementation, case, inputs, env):
     return intent_call(artifact, (x,), device=device)
 
 
+def register(suite):
+    from ..exits import v2_implementation_names
+    from ..implementations.mlu_rows import NAMES as MLU_ROWS
+    from ..references.aten_rows import registrations as aten_rows
+
+    v2_impls = v2_implementation_names()
+    suite.register(
+        name="softmax",
+        family="reduction",
+        factory="intent_bench.workloads.elementwise:build",
+        argument="softmax",
+        implementations=[
+            "numpy",
+            "torch",
+            "triton",
+            "cutile",
+            "intent:triton",
+            "intent:cutile",
+            "intent:mojo",
+            "intent:weft",
+            "ggml",
+            *aten_rows("softmax").keys(),
+            *MLU_ROWS,
+            *v2_impls,
+        ],
+        oracle="intent_bench.workloads.elementwise:_numpy",
+    )
+    suite.register(
+        name="relu",
+        family="pointwise",
+        factory="intent_bench.workloads.elementwise:build",
+        argument="relu",
+        implementations=["numpy", "torch", "triton", "cutile", "intent:triton", "intent:cutile", "intent:mojo"],
+        oracle="intent_bench.workloads.elementwise:_numpy",
+    )
+
+
 def build(name="softmax"):
     cases = [Case(f"{m}x{n}-{dtype}", {"rows":m,"columns":n,"dtype":dtype})
              for m,n in ((1,128),(64,1024),(512,4096)) for dtype in ("float16", "float32")]

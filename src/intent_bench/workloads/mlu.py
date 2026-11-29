@@ -4,6 +4,18 @@ from ..model import Case,Implementation,Workload
 NAMES=("relu","gelu","softmax","matmul","layer_norm")
 
 
+def register(suite):
+    for name in NAMES:
+        suite.register(
+            name="mlu/" + name,
+            family="mlu",
+            factory="intent_bench.workloads.mlu:build",
+            argument=name,
+            implementations=["cnnl", "intent:bangc"],
+            oracle=f"intent_bench.workloads.mlu:build({name}).oracle",
+        )
+
+
 def build(name):
     if name not in NAMES:raise KeyError(name)
     def inputs(case,seed):
