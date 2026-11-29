@@ -171,6 +171,9 @@ def author_arguments(values, device):
     def transfer(x):
         if not isinstance(x, Array):
             return x
+        if x.dtype == "f8e4m3fn":
+            raw = transfer_to_device(torch.frombuffer(x.data, dtype=torch.uint8).reshape(x.shape), device)
+            return raw.view(dtypes[x.dtype])
         cpu_tensor = torch.frombuffer(x.data, dtype=dtypes[x.dtype]).reshape(x.shape)
         return transfer_to_device(cpu_tensor, device)
 
