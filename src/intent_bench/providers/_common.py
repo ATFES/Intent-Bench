@@ -587,3 +587,40 @@ def group7_claim(
         description=description,
         semantic_tiers=tuple(semantic_tiers),
     )
+
+
+def prepare_oracle_pytorch(impl: str, case, data, env, *, oracle, tags: Sequence[str] = ()):
+    import torch
+
+    from ..exits import resolve_backend_device
+    from ..model import PreparedCall
+    from ..workloads._domain_common import transfer_tensors
+
+    device = resolve_backend_device(env, impl, tags=tags)
+    args = transfer_tensors(data, device)
+    is_inductor = impl == "inductor"
+    tensor_mask = tuple(isinstance(x, torch.Tensor) for x in args)
+    tensor_args = tuple(x for x, is_t in zip(args, tensor_mask) if is_t)
+
+    def eager_tensors(*moved_tensors):
+        it = iter(moved_tensors)
+        full = tuple(next(it) if is_t else orig for orig, is_t in zip(args, tensor_mask))
+        return oracle(case, full)
+
+    fn = torch.compile(eager_tensors) if is_inductor else eager_tensors
+    state: dict[str, object] = {}
+
+    def launch():
+        state["out"] = fn(*tensor_args)
+
+    return attach_device_call(
+        PreparedCall(
+            launch,
+            lambda: state["out"],
+            device=device,
+            owners=args,
+            metadata={
+                "library": f"PyTorch {'Inductor' if is_inductor else 'ATen'} ({device})"
+            },
+        )
+    )

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from compilerinfra_bench import ReferenceProvider
+from functools import partial
 
-from ._common import group7_claim, program_claim
+from compilerinfra_bench import ProviderClaim, ReferenceProvider
+
+from ._common import group7_claim, prepare_oracle_pytorch, program_claim
 
 _INDUCTOR_GROUP7 = (
     "retention_recurrence",
@@ -29,6 +31,12 @@ PROVIDER = ReferenceProvider(
         "inductor:cpu": "PyTorch AOTInductor CPU kernel; native package execution with prebound output.",
     },
     claims=(
+        ProviderClaim(
+            tag="inductor:oracle",
+            implementation="inductor",
+            device_kinds=("cpu", "cuda"),
+            prepare=partial(prepare_oracle_pytorch, "inductor"),
+        ),
         *(group7_claim(name, "inductor", ("cpu", "cuda")) for name in _INDUCTOR_GROUP7),
         program_claim(
             "dropout",

@@ -7,7 +7,7 @@ from functools import partial
 from compilerinfra_bench import ProviderClaim, ReferenceProvider, SemanticTier, attach_device_call, map_leaves
 
 from ..model import EnvironmentUnavailable, PreparedCall
-from ._common import group7_claim, program_claim, side_entry_claim
+from ._common import group7_claim, prepare_oracle_pytorch, program_claim, side_entry_claim
 
 _ALL_GROUP7 = (
     "sliding_window_attention",
@@ -446,6 +446,19 @@ PROVIDER = ReferenceProvider(
         "aten:grouped_conv": "ATen CPU grouped 1D convolution composition.",
     },
     claims=(
+        # Generic pure-PyTorch oracle capability tags for single-file domain workload additions
+        ProviderClaim(
+            tag="pytorch:oracle",
+            implementation="torch",
+            device_kinds=("cpu", "cuda", "mlu"),
+            prepare=partial(prepare_oracle_pytorch, "torch"),
+        ),
+        ProviderClaim(
+            tag="pytorch:oracle",
+            implementation="aten:cpu",
+            device_kinds=("cpu",),
+            prepare=partial(prepare_oracle_pytorch, "aten:cpu"),
+        ),
         # Domain workloads (group7/*)
         *(
             group7_claim(

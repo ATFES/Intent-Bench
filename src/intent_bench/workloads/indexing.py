@@ -9,25 +9,15 @@ from compilerinfra_bench import IndexLookupSpec
 
 from ..model import Case
 from ._domain_common import (
-    build_group7_workload,
-    register_group7_domain,
+    build_domain_workload,
+    domain_spec,
+    register_domain,
 )
 
 
-def _spec(*, family: str, oracle: str, cases, default_baseline: str | None = None):
-    frame = sys._getframe(1)
-    return {
-        "family": family,
-        "oracle": oracle,
-        "cases": cases,
-        "default_baseline": default_baseline,
-        "source_file": frame.f_code.co_filename,
-        "source_line": frame.f_lineno,
-    }
-
-
 SPECS = {
-    "embedding_bag": _spec(
+    "embedding_bag": domain_spec(
+        workload_id="group7/embedding_bag",
         family="irregular",
         oracle="intent_bench.workloads.indexing:_oracle",
         cases=lambda: [
@@ -37,7 +27,8 @@ SPECS = {
             )
         ],
     ),
-    "index_add": _spec(
+    "index_add": domain_spec(
+        workload_id="group7/index_add",
         family="irregular",
         oracle="intent_bench.workloads.indexing:_oracle",
         cases=lambda: [
@@ -47,13 +38,15 @@ SPECS = {
             )
         ],
     ),
-    "topk_rows": _spec(
+    "topk_rows": domain_spec(
+        workload_id="group7/topk_rows",
         family="selection",
         default_baseline="torch",
         oracle="intent_bench.workloads.indexing:_oracle",
         cases=lambda: [Case("1024x4096-k8-f32", dict(rows=1024, cols=4096, k=8))],
     ),
-    "radix_pass": _spec(
+    "radix_pass": domain_spec(
+        workload_id="group7/radix_pass",
         family="routing",
         oracle="intent_bench.workloads.indexing:_oracle",
         cases=lambda: [Case("128x4096-b8-i32", dict(rows=128, cols=4096, divisor=256))],
@@ -62,7 +55,7 @@ SPECS = {
 
 
 def register(suite):
-    register_group7_domain(suite, factory="intent_bench.workloads.indexing:build", specs=SPECS)
+    register_domain(suite, factory="intent_bench.workloads.indexing:build", specs=SPECS)
 
 
 def _inputs(name, case, seed):
@@ -157,7 +150,7 @@ def build(name):
         if name == "topk_rows"
         else None
     )
-    return build_group7_workload(
+    return build_domain_workload(
         name,
         specs=SPECS,
         inputs_fn=_inputs,

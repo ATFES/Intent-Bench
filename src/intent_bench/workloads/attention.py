@@ -9,26 +9,16 @@ import numpy as np
 from ..model import Case
 from ._domain_common import (
     bf16_tensor,
-    build_group7_workload,
+    build_domain_workload,
+    domain_spec,
     f16_tensor,
-    register_group7_domain,
+    register_domain,
 )
 
 
-def _spec(*, family: str, oracle: str, cases, default_baseline: str | None = None):
-    frame = sys._getframe(1)
-    return {
-        "family": family,
-        "oracle": oracle,
-        "cases": cases,
-        "default_baseline": default_baseline,
-        "source_file": frame.f_code.co_filename,
-        "source_line": frame.f_lineno,
-    }
-
-
 SPECS = {
-    "sliding_window_attention": _spec(
+    "sliding_window_attention": domain_spec(
+        workload_id="group7/sliding_window_attention",
         family="attention",
         default_baseline="cutile",
         oracle="intent_bench.workloads.attention:_oracle",
@@ -39,7 +29,8 @@ SPECS = {
             )
         ],
     ),
-    "alibi_attention": _spec(
+    "alibi_attention": domain_spec(
+        workload_id="group7/alibi_attention",
         family="attention",
         default_baseline="torch",
         oracle="intent_bench.workloads.attention:_oracle",
@@ -50,7 +41,8 @@ SPECS = {
             )
         ],
     ),
-    "attention_unscaled_max": _spec(
+    "attention_unscaled_max": domain_spec(
+        workload_id="group7/attention_unscaled_max",
         family="attention",
         default_baseline="cutile",
         oracle="intent_bench.workloads.attention:_oracle",
@@ -61,7 +53,8 @@ SPECS = {
             )
         ],
     ),
-    "retention_recurrence": _spec(
+    "retention_recurrence": domain_spec(
+        workload_id="group7/retention_recurrence",
         family="recurrence",
         oracle="intent_bench.references.aten_rows:ordered_retention",
         cases=lambda: [
@@ -75,7 +68,7 @@ SPECS = {
 
 
 def register(suite):
-    register_group7_domain(suite, factory="intent_bench.workloads.attention:build", specs=SPECS)
+    register_domain(suite, factory="intent_bench.workloads.attention:build", specs=SPECS)
 
 
 def _inputs(name, case, seed):
@@ -199,7 +192,7 @@ def _oracle(name, case, data):
 
 
 def build(name):
-    return build_group7_workload(
+    return build_domain_workload(
         name,
         specs=SPECS,
         inputs_fn=_inputs,

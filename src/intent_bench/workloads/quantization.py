@@ -7,8 +7,9 @@ import numpy as np
 
 from ..model import Case
 from ._domain_common import (
-    build_group7_workload,
-    register_group7_domain,
+    build_domain_workload,
+    domain_spec,
+    register_domain,
 )
 
 AWQ_SHIFTS = (0, 16, 4, 20, 8, 24, 12, 28)
@@ -35,30 +36,21 @@ E2M1_TABLE = np.array(
 )
 
 
-def _spec(*, family: str, oracle: str, cases):
-    frame = sys._getframe(1)
-    return {
-        "family": family,
-        "oracle": oracle,
-        "cases": cases,
-        "default_baseline": None,
-        "source_file": frame.f_code.co_filename,
-        "source_line": frame.f_lineno,
-    }
-
-
 SPECS = {
-    "q6k_gemv": _spec(
+    "q6k_gemv": domain_spec(
+        workload_id="group7/q6k_gemv",
         family="quantized",
         oracle="intent_bench.workloads.quantization:_oracle",
         cases=lambda: [Case("4096x4096-q6k", dict(n=4096, k=4096))],
     ),
-    "mxfp4_gemm": _spec(
+    "mxfp4_gemm": domain_spec(
+        workload_id="group7/mxfp4_gemm",
         family="quantized",
         oracle="intent_bench.workloads.quantization:_oracle",
         cases=lambda: [Case("512x4096x4096-mxfp4", dict(m=512, n=4096, k=4096))],
     ),
-    "awq_int4_gemm": _spec(
+    "awq_int4_gemm": domain_spec(
+        workload_id="group7/awq_int4_gemm",
         family="quantized",
         oracle="intent_bench.workloads.quantization:_oracle",
         cases=lambda: [
@@ -72,7 +64,7 @@ SPECS = {
 
 
 def register(suite):
-    register_group7_domain(suite, factory="intent_bench.workloads.quantization:build", specs=SPECS)
+    register_domain(suite, factory="intent_bench.workloads.quantization:build", specs=SPECS)
 
 
 def _inputs(name, case, seed):
@@ -240,7 +232,7 @@ def _oracle(name, case, data):
 
 
 def build(name):
-    return build_group7_workload(
+    return build_domain_workload(
         name,
         specs=SPECS,
         inputs_fn=_inputs,

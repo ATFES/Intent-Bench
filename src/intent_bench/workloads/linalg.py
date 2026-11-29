@@ -8,35 +8,27 @@ import numpy as np
 
 from ..model import Case
 from ._domain_common import (
-    build_group7_workload,
-    register_group7_domain,
+    build_domain_workload,
+    domain_spec,
+    register_domain,
 )
 
 
-def _spec(*, family: str, oracle: str, cases):
-    frame = sys._getframe(1)
-    return {
-        "family": family,
-        "oracle": oracle,
-        "cases": cases,
-        "default_baseline": None,
-        "source_file": frame.f_code.co_filename,
-        "source_line": frame.f_lineno,
-    }
-
-
 SPECS = {
-    "gemm_nt": _spec(
+    "gemm_nt": domain_spec(
+        workload_id="group7/gemm_nt",
         family="linalg",
         oracle="intent_bench.workloads.linalg:_oracle",
         cases=lambda: [Case("2048x2048x2048-f16", dict(m=2048, n=2048, k=2048))],
     ),
-    "triangular_solve": _spec(
+    "triangular_solve": domain_spec(
+        workload_id="group7/triangular_solve",
         family="linalg",
         oracle="intent_bench.workloads.linalg:_oracle",
         cases=lambda: [Case("32x128x64-f32", dict(batch=32, n=128, rhs=64))],
     ),
-    "depthwise_conv2d": _spec(
+    "depthwise_conv2d": domain_spec(
+        workload_id="group7/depthwise_conv2d",
         family="convolution",
         oracle="intent_bench.workloads.linalg:_oracle",
         cases=lambda: [
@@ -50,7 +42,7 @@ SPECS = {
 
 
 def register(suite):
-    register_group7_domain(suite, factory="intent_bench.workloads.linalg:build", specs=SPECS)
+    register_domain(suite, factory="intent_bench.workloads.linalg:build", specs=SPECS)
 
 
 def _inputs(name, case, seed):
@@ -109,7 +101,7 @@ def _oracle(name, case, data):
 
 
 def build(name):
-    return build_group7_workload(
+    return build_domain_workload(
         name,
         specs=SPECS,
         inputs_fn=_inputs,

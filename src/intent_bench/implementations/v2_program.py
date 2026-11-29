@@ -371,6 +371,9 @@ def bind_definition(
         configuration=cfg,
         **math_kwargs,
     )
+    if not mutable_indices and hasattr(kernel, "args"):
+        non_outs = [a for a in kernel.args if a["direction"] != "Out"]
+        mutable_indices = tuple(i for i, a in enumerate(non_outs) if a["direction"] == "InOut")
     original = [(args[i], args[i].clone() if hasattr(args[i], "clone") else args[i].copy()) for i in mutable_indices]
     guard = SentinelGuard()
     prebound_outputs = _try_allocate_sentinel_outputs(kernel, args, device, guard)

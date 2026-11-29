@@ -7,10 +7,14 @@ from .results import save
 from .service import run
 
 
-def _build_suites():
-    exits = product_exits()
-    groups: dict[str, set[str]] = {}
-    all_exits: set[str] = set()
+def _build_suites(environment=None):
+    exits = product_exits(environment)
+    groups: dict[str, set[str]] = {
+        "cpu": {"mojo", "weft"},
+        "gpu": {"triton", "cutile"},
+        "mlu": {"bangc"},
+    }
+    all_exits: set[str] = set().union(*groups.values())
     for name, spec in exits.items():
         all_exits.add(name)
         suite_key = "gpu" if spec.device_kind == "cuda" else spec.device_kind
@@ -19,13 +23,10 @@ def _build_suites():
     return groups
 
 
-SUITES = _build_suites()
-
-
 def run_suite(args,environment,measurement,implementations,*,oracle_environment=None):
     if args.jobs != 1:
         raise ValueError("suite requests use serial device ownership; --jobs must be 1")
-    providers = SUITES[args.suite]
+    providers = _build_suites(environment)[args.suite]
     prefixes = ("intent:", "intent-v2:")
     target_names = {prefix + p for prefix in prefixes for p in providers}
     selected = [entry.metadata for entry in workloads().values()

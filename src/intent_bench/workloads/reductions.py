@@ -8,41 +8,34 @@ import numpy as np
 from ..model import Case
 from ._domain_common import (
     bf16_tensor,
-    build_group7_workload,
-    register_group7_domain,
+    build_domain_workload,
+    domain_spec,
+    register_domain,
 )
 
 
-def _spec(*, family: str, oracle: str, cases, default_baseline: str | None = None):
-    frame = sys._getframe(1)
-    return {
-        "family": family,
-        "oracle": oracle,
-        "cases": cases,
-        "default_baseline": default_baseline,
-        "source_file": frame.f_code.co_filename,
-        "source_line": frame.f_lineno,
-    }
-
-
 SPECS = {
-    "cross_entropy": _spec(
+    "cross_entropy": domain_spec(
+        workload_id="group7/cross_entropy",
         family="loss",
         default_baseline="triton",
         oracle="intent_bench.references.aten_rows:cross_entropy",
         cases=lambda: [Case("4096x32768-bf16", dict(rows=4096, vocab=32768))],
     ),
-    "log_softmax_kl": _spec(
+    "log_softmax_kl": domain_spec(
+        workload_id="group7/log_softmax_kl",
         family="loss",
         oracle="intent_bench.references.aten_rows:log_softmax_kl",
         cases=lambda: [Case("2048x4096-f32", dict(rows=2048, vocab=4096))],
     ),
-    "layer_norm_welford": _spec(
+    "layer_norm_welford": domain_spec(
+        workload_id="group7/layer_norm_welford",
         family="normalization",
         oracle="intent_bench.references.aten_rows:welford_norm",
         cases=lambda: [Case("4096x4096-f32", dict(rows=4096, cols=4096, eps=1e-5))],
     ),
-    "qk_norm_rope": _spec(
+    "qk_norm_rope": domain_spec(
+        workload_id="group7/qk_norm_rope",
         family="normalization",
         default_baseline="inductor",
         oracle="intent_bench.workloads.reductions:_oracle",
@@ -52,7 +45,7 @@ SPECS = {
 
 
 def register(suite):
-    register_group7_domain(suite, factory="intent_bench.workloads.reductions:build", specs=SPECS)
+    register_domain(suite, factory="intent_bench.workloads.reductions:build", specs=SPECS)
 
 
 def _inputs(name, case, seed):
@@ -141,7 +134,7 @@ def _oracle(name, case, data):
 
 
 def build(name):
-    return build_group7_workload(
+    return build_domain_workload(
         name,
         specs=SPECS,
         inputs_fn=_inputs,
