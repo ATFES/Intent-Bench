@@ -1,4 +1,4 @@
-"""Indexing, selection, and routing workloads, mathematical oracles, and baselines."""
+"""Indexing, selection, and routing workloads and mathematical oracles."""
 
 from __future__ import annotations
 
@@ -7,19 +7,17 @@ import numpy as np
 
 from compilerinfra_bench import IndexLookupSpec
 
-from ..model import Case, PreparedCall
+from ..model import Case
 from ._domain_common import (
     build_group7_workload,
     register_group7_domain,
-    transfer_tensors,
 )
 
 
-def _spec(*, family: str, baselines: tuple[str, ...], oracle: str, cases, default_baseline: str | None = None):
+def _spec(*, family: str, oracle: str, cases, default_baseline: str | None = None):
     frame = sys._getframe(1)
     return {
         "family": family,
-        "baselines": baselines,
         "oracle": oracle,
         "cases": cases,
         "default_baseline": default_baseline,
@@ -31,7 +29,6 @@ def _spec(*, family: str, baselines: tuple[str, ...], oracle: str, cases, defaul
 SPECS = {
     "embedding_bag": _spec(
         family="irregular",
-        baselines=("aten:cpu", "inductor", "torch"),
         oracle="intent_bench.workloads.indexing:_oracle",
         cases=lambda: [
             Case(
@@ -42,7 +39,6 @@ SPECS = {
     ),
     "index_add": _spec(
         family="irregular",
-        baselines=("aten:cpu", "inductor", "torch"),
         oracle="intent_bench.workloads.indexing:_oracle",
         cases=lambda: [
             Case(
@@ -53,14 +49,12 @@ SPECS = {
     ),
     "topk_rows": _spec(
         family="selection",
-        baselines=("torch", "aten:cpu"),
         default_baseline="torch",
         oracle="intent_bench.workloads.indexing:_oracle",
         cases=lambda: [Case("1024x4096-k8-f32", dict(rows=1024, cols=4096, k=8))],
     ),
     "radix_pass": _spec(
         family="routing",
-        baselines=("aten:cpu", "torch"),
         oracle="intent_bench.workloads.indexing:_oracle",
         cases=lambda: [Case("128x4096-b8-i32", dict(rows=128, cols=4096, divisor=256))],
     ),
@@ -157,98 +151,6 @@ def _oracle(name, case, data):
     raise KeyError(name)
 
 
-def _prepare_baseline(name, impl, case, data, env, device):
-    import torch
-    import torch.nn.functional as F
-
-    args = transfer_tensors(data, device)
-    state: dict[str, object] = {}
-
-    if name == "embedding_bag":
-        table, indices, offsets = args
-
-        def eager_eb(tab, idx, off):
-            return F.embedding_bag(idx, tab, off, mode="mean", include_last_offset=True)
-
-        fn = torch.compile(eager_eb) if impl == "inductor" else eager_eb
-
-        def launch():
-            state["out"] = fn(table, indices, offsets)
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=args,
-            metadata={
-                "library": f"PyTorch {'Inductor' if impl == 'inductor' else 'ATen'} embedding_bag ({device})"
-            },
-        )
-
-    if name == "index_add":
-        base, indices, src = args
-        indices_i64 = indices.to(torch.int64)
-
-        def eager_ia(b_in, idx_in, s_in):
-            return torch.index_add(b_in, 0, idx_in, s_in)
-
-        fn = torch.compile(eager_ia) if impl == "inductor" else eager_ia
-
-        def launch():
-            state["out"] = fn(base, indices_i64, src)
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=(args, indices_i64),
-            metadata={
-                "library": f"PyTorch {'Inductor' if impl == 'inductor' else 'ATen'} index_add ({device})"
-            },
-        )
-
-    if name == "topk_rows":
-        (logits,) = args
-
-        def launch():
-            vals, idx = torch.topk(logits, 8, dim=-1, largest=True, sorted=True)
-            state["out"] = (vals, idx.to(torch.int32))
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=args,
-            metadata={"library": f"PyTorch ATen topk ({device})"},
-        )
-
-    if name == "radix_pass":
-        keys, values, divisor = args
-        rows = keys.shape[0]
-        zeros_col = torch.zeros((rows, 1), device=device, dtype=torch.int32)
-
-        def launch():
-            digits = torch.remainder(torch.div(keys, divisor, rounding_mode="floor"), 256)
-            order = torch.argsort(digits, dim=-1, stable=True)
-            out_k = torch.gather(keys, 1, order)
-            out_v = torch.gather(values, 1, order)
-            hist = torch.zeros((rows, 256), device=device, dtype=torch.int32)
-            ones = torch.ones_like(keys, dtype=torch.int32)
-            hist.scatter_add_(1, digits.to(torch.int64), ones)
-            off = torch.cat((zeros_col, torch.cumsum(hist, dim=-1, dtype=torch.int32)), dim=-1)
-            state["out"] = (out_k, out_v, off)
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=(args, zeros_col),
-            metadata={"library": f"PyTorch ATen/CUB stable radix pass ({device})"},
-        )
-
-    raise KeyError((name, impl))
-
-
 def build(name):
     tol_spec = (
         (lambda case, data: (None, IndexLookupSpec(data[0], axis=-1, unique=True)))
@@ -260,6 +162,5 @@ def build(name):
         specs=SPECS,
         inputs_fn=_inputs,
         oracle_fn=_oracle,
-        prepare_baseline_fn=_prepare_baseline,
         tolerance_fn=tol_spec,
     )

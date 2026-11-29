@@ -5,11 +5,10 @@ from __future__ import annotations
 import sys
 import numpy as np
 
-from ..model import Case, PreparedCall
+from ..model import Case
 from ._domain_common import (
     build_group7_workload,
     register_group7_domain,
-    transfer_tensors,
 )
 
 AWQ_SHIFTS = (0, 16, 4, 20, 8, 24, 12, 28)
@@ -36,11 +35,10 @@ E2M1_TABLE = np.array(
 )
 
 
-def _spec(*, family: str, baselines: tuple[str, ...], oracle: str, cases):
+def _spec(*, family: str, oracle: str, cases):
     frame = sys._getframe(1)
     return {
         "family": family,
-        "baselines": baselines,
         "oracle": oracle,
         "cases": cases,
         "default_baseline": None,
@@ -52,19 +50,16 @@ def _spec(*, family: str, baselines: tuple[str, ...], oracle: str, cases):
 SPECS = {
     "q6k_gemv": _spec(
         family="quantized",
-        baselines=("ggml", "inductor", "aten:cpu", "torch"),
         oracle="intent_bench.workloads.quantization:_oracle",
         cases=lambda: [Case("4096x4096-q6k", dict(n=4096, k=4096))],
     ),
     "mxfp4_gemm": _spec(
         family="quantized",
-        baselines=("inductor", "aten:cpu", "torch"),
         oracle="intent_bench.workloads.quantization:_oracle",
         cases=lambda: [Case("512x4096x4096-mxfp4", dict(m=512, n=4096, k=4096))],
     ),
     "awq_int4_gemm": _spec(
         family="quantized",
-        baselines=("inductor", "aten:cpu", "torch"),
         oracle="intent_bench.workloads.quantization:_oracle",
         cases=lambda: [
             Case(
@@ -244,151 +239,10 @@ def _oracle(name, case, data):
     raise KeyError(name)
 
 
-def _prepare_baseline(name, impl, case, data, env, device):
-    import torch
-
-    if impl == "ggml" and name == "q6k_gemv":
-        from ..implementations.native_libraries import ggml
-
-        records, x = data
-        g, blk = x.shape
-        packed = ggml(
-            "q6_projection_packed",
-            case,
-            (records.numpy(), x.numpy().reshape(1, g * blk)),
-            env,
-        )
-        orig_result = packed.result
-        packed.result = lambda: torch.from_numpy(orig_result()).reshape(-1)
-        return packed
-
-    args = transfer_tensors(data, device)
-    state: dict[str, object] = {}
-
-    if name == "q6k_gemv":
-        records, x = args
-        n, g, _ = records.shape
-
-        def eager_q6k(rec_u8, x_in):
-            rec_i32 = rec_u8.to(torch.int32)
-            ql = rec_i32[:, :, 0:128].view(n, g, 2, 64)
-            qh = rec_i32[:, :, 128:192].view(n, g, 2, 32)
-            sc = ((rec_i32[:, :, 192:208] ^ 128) - 128).to(torch.float32).view(n, g, 2, 8)
-            d_lo = rec_i32[:, :, 208]
-            d_hi = rec_i32[:, :, 209]
-            d_u16 = (d_lo | (d_hi << 8)).to(torch.int16).view(torch.float16).to(torch.float32)
-            q1 = (((ql[:, :, :, 0:32] & 15) | (((qh >> 0) & 3) << 4)) - 32).to(torch.float32)
-            q2 = (((ql[:, :, :, 32:64] & 15) | (((qh >> 2) & 3) << 4)) - 32).to(torch.float32)
-            q3 = ((((ql[:, :, :, 0:32] >> 4) & 15) | (((qh >> 4) & 3) << 4)) - 32).to(torch.float32)
-            q4 = ((((ql[:, :, :, 32:64] >> 4) & 15) | (((qh >> 6) & 3) << 4)) - 32).to(torch.float32)
-            q_all = torch.stack((q1, q2, q3, q4), dim=3).reshape(n, g, 2, 8, 16)
-            w = (q_all * sc.unsqueeze(-1)).reshape(n, g, 256) * d_u16.unsqueeze(-1)
-            abs_x = x_in.abs()
-            peak = abs_x.amax(dim=-1, keepdim=True)
-            first_idx = torch.where(
-                abs_x == peak,
-                torch.arange(256, device=x_in.device).unsqueeze(0),
-                torch.full_like(abs_x, 256, dtype=torch.long),
-            ).amin(dim=-1, keepdim=True)
-            extreme = torch.gather(x_in, -1, first_idx)
-            inv = torch.where(peak == 0, torch.zeros_like(extreme), -127.0 / extreme)
-            ds = torch.where(peak == 0, torch.zeros_like(extreme), 1.0 / inv)
-            x_q8 = torch.clamp(torch.round(x_in * inv), -128.0, 127.0) * ds
-            return torch.mv(w.reshape(n, g * 256), x_q8.reshape(g * 256))
-
-        fn = torch.compile(eager_q6k) if impl == "inductor" else eager_q6k
-
-        def launch():
-            state["out"] = fn(records, x)
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=args,
-            metadata={
-                "library": f"PyTorch {'Inductor' if impl == 'inductor' else 'ATen'} Q6_K dequant+mv ({device})"
-            },
-        )
-
-    if name == "mxfp4_gemm":
-        a, sa, b, sb = args
-        m, g, _ = a.shape
-        n = b.shape[2]
-        lut = torch.tensor(E2M1_TABLE.astype(np.float32), device=device, dtype=torch.float32)
-
-        def eager_mxfp4(a_u8, sa_u8, b_u8, sb_u8):
-            ai = a_u8.to(torch.int32)
-            bi = b_u8.to(torch.int32)
-            a_c = torch.stack((ai & 15, (ai >> 4) & 15), dim=-1).reshape(m, g, 32)
-            b_c = torch.stack((bi & 15, (bi >> 4) & 15), dim=2).reshape(g, 32, n)
-            sa_f = torch.ldexp(
-                torch.ones_like(sa_u8, dtype=torch.float32),
-                sa_u8.to(torch.int32) - 127,
-            )
-            sb_f = torch.ldexp(
-                torch.ones_like(sb_u8, dtype=torch.float32),
-                sb_u8.to(torch.int32) - 127,
-            )
-            af = (lut[a_c] * sa_f.unsqueeze(-1)).reshape(m, g * 32)
-            bf = (lut[b_c] * sb_f.unsqueeze(1)).reshape(g * 32, n)
-            return torch.matmul(af, bf)
-
-        fn = torch.compile(eager_mxfp4) if impl == "inductor" else eager_mxfp4
-
-        def launch():
-            state["out"] = fn(a, sa, b, sb)
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=(args, lut),
-            metadata={
-                "library": f"PyTorch {'Inductor' if impl == 'inductor' else 'ATen/BLAS'} MXFP4 dequant+matmul ({device})"
-            },
-        )
-
-    if name == "awq_int4_gemm":
-        x, qweight, scales, qzeros = args
-        k, _ = qweight.shape
-        g, n = scales.shape
-        group_size = k // g
-        shifts = torch.tensor(AWQ_SHIFTS, device=device, dtype=torch.int32)
-
-        def eager_awq(x_h, qw_i32, sc_h, qz_i32):
-            w_u4 = (torch.bitwise_right_shift(qw_i32.unsqueeze(-1), shifts) & 15).reshape(
-                g, group_size, n
-            )
-            z_u4 = (torch.bitwise_right_shift(qz_i32.unsqueeze(-1), shifts) & 15).reshape(
-                g, 1, n
-            )
-            w_h = ((w_u4 - z_u4).to(torch.float16) * sc_h.unsqueeze(1)).reshape(k, n)
-            return torch.matmul(x_h, w_h)
-
-        fn = torch.compile(eager_awq) if impl == "inductor" else eager_awq
-
-        def launch():
-            state["out"] = fn(x, qweight, scales, qzeros)
-
-        return PreparedCall(
-            launch,
-            lambda: state["out"],
-            device=device,
-            owners=(args, shifts),
-            metadata={
-                "library": f"PyTorch {'Inductor' if impl == 'inductor' else 'ATen/BLAS'} AWQ int4 dequant+matmul ({device})"
-            },
-        )
-
-    raise KeyError((name, impl))
-
-
 def build(name):
     return build_group7_workload(
         name,
         specs=SPECS,
         inputs_fn=_inputs,
         oracle_fn=_oracle,
-        prepare_baseline_fn=_prepare_baseline,
     )

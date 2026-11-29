@@ -1,5 +1,5 @@
 """The discovery surface shared by the terminal and Agent tools."""
-from .catalog import catalog, ADVANCED_OPERATIONS
+from .catalog import catalog
 
 
 def list_workloads():
@@ -28,7 +28,7 @@ def describe_workload(name):
 
 
 def describe_implementation(name):
-    """Explain project implementation names without selecting a default opponent."""
+    """Explain project implementation names from product exits or ReferenceProviders."""
     if name.startswith('intent-v2:'):
         from .exits import product_exits
         target = name.partition(':')[2]
@@ -44,15 +44,9 @@ def describe_implementation(name):
     if name.startswith('reference:'):
         return {'name': name, 'kind': 'reference',
                 'description': 'Numerical reference on another execution stack; not a same-device performance baseline.'}
-    descriptions = {
-        'triton': 'Native Triton implementation.', 'cutile': 'Native cuTile implementation.',
-        'mojo': 'Native Mojo implementation.', 'torch': 'Independent PyTorch implementation.',
-        'numpy': 'Independent NumPy implementation.', 'cnnl': 'Native CNNL implementation on MLU.',
-        'ggml': 'Independent GGML implementation.', 'weft': 'Authored Weft source implementation.',
-        'cub': 'NVIDIA CUB device primitives, compiled for the executing GPU.',
-        'aten:cpu': 'Native libtorch/ATen CPU operations; outputs bound in advance and timed without Python submission.',
-        'inductor:cpu': 'PyTorch AOTInductor CPU kernel; native package execution with prebound output.',
-        'vllm:cpu': 'Native vLLM CPU implementation; required initialization and all stages are timed.',
-    }
-    return {'name': name, 'kind': 'library' if name in descriptions else 'custom',
-            'description': descriptions.get(name, 'User-provided implementation; inspect its workload contract.')}
+    from .providers import providers
+    from_provider = providers().describe_implementation(name)
+    if from_provider is not None:
+        return from_provider
+    return {'name': name, 'kind': 'custom',
+            'description': 'User-provided implementation; inspect its workload contract.'}

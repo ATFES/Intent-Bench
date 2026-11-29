@@ -228,9 +228,6 @@
     "v2_symbol": "histogram",
     "source": "intent_bench.sides.triton_flaggems_histogram_source:prepare",
     "intent": "intent_bench.sides.triton_flaggems_histogram_intent:prepare",
-    "alternatives": {
-      "cub": "intent_bench.sides.triton_flaggems_histogram_cub:prepare"
-    },
     "oracle": {
       "inputs": "intent_bench.sides.histogram_inputs:samples",
       "reference": "histogram"
@@ -475,10 +472,6 @@
   },
   "corpus/mojo/varlen_causal_conv1d": {
     "source": "intent_bench.sides.mojo_varlen_causal_conv1d_source:prepare",
-    "alternatives": {
-      "aten:cpu": "intent_bench.sides.mojo_varlen_causal_conv1d_source:prepare_native",
-      "aten:grouped_conv": "intent_bench.sides.mojo_varlen_causal_conv1d_source:prepare_grouped"
-    },
     "intent": "intent_bench.sides.mojo_varlen_causal_conv1d_intent:prepare"
   },
   "corpus/mojo/causal_conv_update": {
@@ -526,10 +519,6 @@
     "intent": "intent_bench.sides.mojo_group_norm_silu_backward_intent:prepare"
   },
   "corpus/mojo/layer_norm_backward": {
-    "alternatives": {
-      "aten:cpu": "intent_bench.sides.mojo_layer_norm_backward_source:native_cpu",
-      "aten:accelerator": "intent_bench.sides.mojo_layer_norm_backward_source:native_device"
-    },
     "inputs": "intent_bench.sides.norm_inputs:layer_backward",
     "v2_symbol": "layer_norm_backward",
     "source": "intent_bench.sides.mojo_layer_norm_backward_source:prepare",
@@ -542,9 +531,6 @@
   },
   "corpus/mojo/attention_backward": {
     "source": "intent_bench.sides.mojo_attention_backward_source:prepare",
-    "alternatives": {
-      "aten:cpu": "intent_bench.sides.mojo_attention_backward_source:prepare_native"
-    },
     "intent": "intent_bench.sides.mojo_attention_backward_intent:prepare"
   },
   "corpus/mojo/sparse_mla_backward": {

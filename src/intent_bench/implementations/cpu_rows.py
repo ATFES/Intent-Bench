@@ -1,13 +1,12 @@
 from functools import partial
 import numpy as np
-from ..model import Implementation, PreparedCall
+from ..model import Implementation
 
 
 def register(name):
     return {
         impl: Implementation(impl, partial(prepare, name, impl))
         for impl in (
-            "ggml",
             "intent:weft",
             "intent:mojo",
         )
@@ -17,10 +16,6 @@ def register(name):
 def prepare(name, impl, case, args, env):
     if env.device != "cpu":
         raise ValueError("row CPU implementation requires a CPU environment")
-    if impl == "ggml":
-        from .native_libraries import ggml
-
-        return ggml(name, case, args, env)
     is_soft = name == "softmax"
     symbol = (
         (

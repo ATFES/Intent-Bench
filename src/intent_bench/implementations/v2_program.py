@@ -117,16 +117,36 @@ def prepare(name, backend, case, values, env):
         call.result = output
         call.metadata["caller_output"] = "expert_blocks"
         return call
-    symbol = (
-        "batched_gemm_subnormal_ftz"
-        if name == "batched_gemm" and case.parameters.get("allow_subnormal_ftz")
-        else name
-    )
+    symbol = resolve_variant_symbol("program/" + name, name, case=case, env=env, device=device)
     call = bind(symbol, backend, args, env, device)
     if name == "nonzero":
         result = call.result
         call.result = lambda: dict(zip(("indices", "counts"), result(), strict=True))
     return call
+
+
+def resolve_variant_symbol(tag: str, default_symbol: str, *, case=None, env=None, device: str = "cpu") -> str:
+    from ..providers import providers
+
+    options = (env.options.get("compilerinfra", {}) if env is not None else {}) or {}
+    tier_name = options.get("semantic_tier")
+    ref_num = options.get("reference_numerics")
+    case_name = getattr(case, "name", None)
+    dev_kind = device.rsplit("/", 1)[-1].split(":", 1)[0]
+    st = providers().resolve_semantic_tier(
+        tag,
+        tier=tier_name,
+        reference_numerics=ref_num,
+        case_name=case_name,
+        device_kind=dev_kind,
+    )
+    if (tier_name is not None or ref_num is not None) and st is None:
+        raise ValueError(
+            f"semantic comparison tier {tier_name or ref_num!r} is not registered for {tag} on {device}"
+        )
+    if st is not None and "variant" in st.compiler_options:
+        return str(st.compiler_options["variant"])
+    return default_symbol
 
 
 def author_arguments(values, device):

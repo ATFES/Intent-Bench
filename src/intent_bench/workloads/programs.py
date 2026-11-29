@@ -7,63 +7,41 @@ only binds comparison implementations and observes their declared outputs.
 from compilerinfra_bench import attach_device_call, cnrt_timer, map_leaves, sample_timer
 
 from ..model import Case, EnvironmentUnavailable, Implementation, PreparedCall, Workload
+from ..providers import provider_implementations
 from .author_inputs import Definition as _Definition, inputs as author_inputs, invoke as invoke_author
 
-
-BASELINES = {
-    "relu": {"cutile": "NVIDIA TileGym ReLU", "torch": "ATen ReLU", "ggml": "GGML ReLU with native FP16 input and output conversions", "cnnl": "CNNL ReLU"},
-    "softmax": {"triton": "Triton fused-softmax tutorial", "torch": "ATen softmax", "cnnl": "CNNL softmax",
-                "ggml": "GGML native softmax with FP16 input and output conversion"},
-    "transpose": {"torch": "ATen transpose materialization", "ggml": "GGML materialized transposed view"},
-    "embedding": {"triton": "Liger embedding lookup", "torch": "ATen embedding lookup"},
-    "layer_norm": {"triton": "Triton layer-norm tutorial", "torch": "ATen LayerNorm",
-                   "mojo": "MAX rowwise LayerNorm moments", "ggml": "GGML norm with FP32 gain and bias"},
-    "gemm": {"triton": "Triton matrix-multiplication tutorial", "torch": "ATen GEMM", "cnnl": "CNNL matmul"},
-    "batched_gemm": {"cutile": "NVIDIA TileGym batched GEMM", "torch": "ATen batched GEMM"},
-    "histogram": {"cub": "NVIDIA CUB DeviceHistogram, including initialization and merge"},
-    "swiglu": {"triton": "Liger fused SwiGLU", "torch": "ATen SiLU and multiply composition"},
-    "rope": {"torch": "ATen split-half RoPE including both InOut updates",
-             "triton": "Liger RoPE, including layout conversion and InOut writeback",
-             "mojo": "MAX native split-half RoPE for Q/K, including phase interleaving"},
-    "jagged_mean": {"triton": "TritonBench jagged mean", "torch": "ATen segment_reduce"},
-    "cumsum": {"torch": "ATen cumsum"},
-    "batch_norm": {"torch": "ATen native_batch_norm, including running-state updates"},
-    "group_norm_backward": {"torch": "ATen native_group_norm_backward"},
-    "adamw": {"torch": "ATen fused AdamW"},
-    "cholesky": {"torch": "ATen/cuSOLVER Cholesky, InOut"},
-    "dropout": {"cutile": "NVIDIA TileGym xorshift dropout",
-                "inductor:cpu": "Native AOTInductor fused xorshift dropout with the same RNG and FP16 rounding"},
-    "attention": {"cutile": "NVIDIA TileGym causal grouped-query FMHA"},
-    "paged_decode": {"triton": "vLLM split-K paged GQA decode, including merge"},
-    "mamba_chunk_state": {"triton": "state-spaces/mamba chunk state, FP32 states"},
-    "gated_delta": {"cutile": "NVIDIA TileGym recurrent gated delta, including final state",
-                    "ggml": "GGML native recurrent gated delta, including BF16 conversions, grouped heads and final state"},
-    "csr_spmv": {"torch": "ATen/cuSPARSE CSR matrix-vector product"},
-    "ragged_gemm": {"cutile": "NVIDIA TileGym grouped GEMM, unequal groups and prebound output slices",
-                    "triton": "Triton grouped TMA GEMM, including required weight transpose"},
-    "int8_gemm": {"torch": "ATen/cuBLAS INT8 GEMM with INT32 bias addition"},
-    "causal_convolution": {"triton": "Meta Applied AI fused causal depthwise convolution and SiLU"},
-    "moe_alignment": {"cutile": "NVIDIA TileGym MoE alignment, including workspace initialization and all stages",
-                      "vllm:cpu": "vLLM/SGLang native CPU MoE alignment, including workspace clearing and padding"},
-    "nonzero": {"triton": "Triton kernels stable masked compaction, including mask packing and row counts"},
-    "causal_linear_attention": {"triton": "TritonBench chunk linear attention, FP32 output and final state"},
-    "fp8_gemm": {"cutile": "NVIDIA cuTile block-scaled E4M3 GEMM with E8M0 scales",
-                 "torch": "ATen scale decoding and cuBLAS FP32 GEMM; all conversions included"},
-    "q4_projection": {"ggml": "GGML Q4_K projection using original packed weights; activation quantization inside call"},
-}
-from ..implementations.aten_cpu import OPERATIONS as CPU_PROGRAMS
-for _name in BASELINES.keys() & CPU_PROGRAMS.keys():
-    BASELINES[_name]["aten:cpu"] = "Native libtorch/ATen CPU " + _name
-BASELINES["attention"]["aten:cpu"] = "ATen CPU Flash Attention, causal grouped queries and auxiliary LSE"
-BASELINES["paged_decode"]["aten:cpu"] = "ATen page gathering and CPU Flash Attention; complete native library composition"
-BASELINES["mamba_chunk_state"]["aten:cpu"] = "ATen chunk scaling and oneDNN BF16 matmul with FP32 output; all data preparation included"
-BASELINES["causal_linear_attention"]["aten:cpu"] = "ATen FP32 causal score contractions and final state; complete native BLAS composition"
-BASELINES["int8_gemm"]["aten:cpu"] = "ATen CPU INT8 GEMM, including INT32 bias addition"
-BASELINES["histogram"]["aten:cpu"] = "ATen CPU bincount, including signed conversion, excluded bins and INT32 output"
-BASELINES["jagged_mean"]["aten:cpu"] = "ATen CPU segment_reduce(mean), including runtime segment offsets"
-BASELINES["causal_convolution"]["aten:cpu"] = "ATen CPU grouped conv1d and SiLU, including FP32 widening and output conversion"
-BASELINES["nonzero"]["aten:cpu"] = "ATen CPU nonzero and bincount, including stable row packing and padding"
-BASELINES["fp8_gemm"]["aten:cpu"] = "ATen CPU E4M3/E8M0 decoding and FP32 GEMM; all conversions included"
+PROGRAM_NAMES = (
+    "relu",
+    "softmax",
+    "transpose",
+    "embedding",
+    "layer_norm",
+    "gemm",
+    "batched_gemm",
+    "histogram",
+    "swiglu",
+    "rope",
+    "jagged_mean",
+    "cumsum",
+    "batch_norm",
+    "group_norm_backward",
+    "adamw",
+    "cholesky",
+    "dropout",
+    "attention",
+    "paged_decode",
+    "mamba_chunk_state",
+    "gated_delta",
+    "csr_spmv",
+    "ragged_gemm",
+    "int8_gemm",
+    "causal_convolution",
+    "moe_alignment",
+    "nonzero",
+    "causal_linear_attention",
+    "fp8_gemm",
+    "q4_projection",
+)
 
 
 def backends():
@@ -221,7 +199,7 @@ def _q4_reference(values, env, implementation):
     return context.invocation
 
 
-def _reference(name, values, env, implementation="torch", *, allow_subnormal_ftz=False):
+def prepare_program_reference(name, values, env, implementation="torch", *, allow_subnormal_ftz=False):
     if implementation == "ggml" and name in ("relu", "transpose", "layer_norm", "softmax"):
         from ..implementations.native_libraries import ggml
         args = tuple(arg.to_numpy() if hasattr(arg, "to_numpy") else arg for arg in values["arguments"])
@@ -466,59 +444,44 @@ def register(suite):
     lines = open(src_file, encoding="utf-8").read().splitlines()
     line_map = {}
     for idx, text in enumerate(lines, 1):
-        stripped = text.strip()
-        if stripped.startswith('"') and '": {' in stripped:
-            key = stripped.split('"', 2)[1]
-            if key in BASELINES and key not in line_map:
+        stripped = text.strip().rstrip(",")
+        if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"':
+            key = stripped[1:-1]
+            if key in PROGRAM_NAMES and key not in line_map:
                 line_map[key] = idx
 
-    providers = tuple("intent:" + backend for backend in backends())
-    aten_source_set = {
-        "layer_norm", "softmax", "adamw", "histogram", "batch_norm",
-        "causal_convolution", "nonzero", "mamba_chunk_state", "ragged_gemm", "q4_projection",
-        "dropout", "jagged_mean", "moe_alignment", "csr_spmv", "paged_decode", "causal_linear_attention",
-        "attention", "gated_delta",
-    }
-    for name, baselines in BASELINES.items():
-        extra_aten = ("aten:source",) if name in aten_source_set else ()
+    v1_providers = tuple("intent:" + backend for backend in backends())
+    for name in PROGRAM_NAMES:
+        wname = "program/" + name
         extra_meta = {
             "description": "Installed author program with its original inputs and complete call",
-            "implementation_descriptions": dict(baselines),
         }
         if name != "batched_gemm":
             extra_meta["case"] = "author"
         oracle_id = (
             "intent_bench.workloads.programs:histogram_oracle"
             if name == "histogram"
-            else f"intent_bench.workloads.programs:_reference({name}, oracle)"
+            else f"intent_bench.workloads.programs:prepare_program_reference({name}, oracle)"
         )
         suite.register(
-            name="program/" + name,
+            name=wname,
             family="program",
             factory="intent_bench.workloads.programs:build",
             argument=name,
-            implementations=[*baselines, *extra_aten, *providers, *v2_registrations(name)],
+            tags=(wname,),
+            implementations=[*v1_providers, *v2_registrations(name)],
             oracle=oracle_id,
             source_file=src_file,
-            source_line=line_map.get(name, 11),
+            source_line=line_map.get(name, 14),
             extra_metadata=extra_meta,
         )
 
 
 def build(name):
-    if name not in BASELINES:
+    if name not in PROGRAM_NAMES:
         raise KeyError(name)
-    implementations = {baseline: Implementation(baseline,
-        lambda case, values, env, baseline=baseline: _reference(
-            name, values, env, baseline,
-            allow_subnormal_ftz=bool(case.parameters.get("allow_subnormal_ftz"))),
-        description)
-        for baseline, description in BASELINES[name].items()}
-    if name in {"layer_norm", "softmax", "adamw", "histogram", "batch_norm",
-                "causal_convolution", "nonzero", "mamba_chunk_state", "ragged_gemm", "q4_projection",
-                "dropout", "jagged_mean", "moe_alignment", "csr_spmv", "paged_decode", "causal_linear_attention",
-                "attention", "gated_delta"}:
-        implementations["aten:source"] = Implementation("aten:source", lambda case, values, env: _reference(name, values, env, "aten:source"), "ATen composition at the author rounding points")
+    wname = "program/" + name
+    implementations = provider_implementations(wname)
     for backend in backends():
         implementations["intent:"+backend] = Implementation("intent:"+backend,
             lambda case, values, env, backend=backend: _intent(name, backend, values, env))
@@ -537,7 +500,7 @@ def build(name):
                 return torch.from_numpy(counts)
         return invoke_author(name, values, Context())
     oracle = histogram_oracle if name == "histogram" else Implementation(
-        "oracle", lambda case, values, env: _reference(
+        "oracle", lambda case, values, env: prepare_program_reference(
             name, values, env, "oracle",
             allow_subnormal_ftz=bool(case.parameters.get("allow_subnormal_ftz"))))
     canonicalize = None

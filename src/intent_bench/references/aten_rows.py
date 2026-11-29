@@ -1,9 +1,5 @@
-"""ATen compositions on the requested device, using the catalog's complete inputs."""
+"""ATen reference compositions at author rounding points."""
 from functools import partial
-
-from compilerinfra_bench import attach_device_call, map_leaves
-
-from ..model import EnvironmentUnavailable, Implementation, PreparedCall
 
 
 def ordered_retention(q, k, v, gamma, scale):
@@ -259,75 +255,26 @@ def flash_backward(q, k, v, out, dy, log2_lse, scale):
     return tuple(grads)
 
 
-def registrations(name):
-    functions = {
-        "corpus/weft/q4_k_projection": q4_projection,
-        "corpus/mojo/layer_norm_backward": bucketed_norm_backward,
-        "softmax": softmax,
-        "weighted_rms_norm": weighted_rms,
-        "group7/layer_norm_welford": welford_norm,
-        "group7/log_softmax_kl": log_softmax_kl,
-        "group7/cross_entropy": cross_entropy,
-        "group7/retention_recurrence": ordered_retention,
-        "group7/alibi_attention": partial(row_attention, "alibi"),
-        "group7/attention_unscaled_max": partial(row_attention, "unscaled"),
-        "group7/sliding_window_attention": partial(row_attention, "window"),
-        "corpus/triton/flaggems_histogram": lambda x: histogram(x, 256),
-        "corpus/triton/fused_add_rms_norm": "fused_add_rms_norm",
-        "corpus/mojo/dropout_residual_rms_norm": "dropout_residual_rms_norm",
-        "corpus/mojo/qkv_projection": "qkv_projection",
-        "corpus/mojo/selective_state_scan": "selective_state_scan",
-        "corpus/mojo/rotary_embedding_equivalent_index": "rotary_embedding_flat",
-        "corpus/cutile/grouped_flash_decode": grouped_split_decode,
-        "corpus/triton/moe_expert_projection": expert_projection,
-        "corpus/triton/flash_attention_backward": flash_backward,
-        "corpus/mojo/paged_mla_decode_partials": paged_split_decode,
-    }
-    if name not in functions and name != "cpu/histogram":
-        return {}
-
-    def prepare(cpu, case, data, env):
-        import torch
-        from ..corpus.cpu.baselines.pytorch import cpu_runtime
-
-        device = env.device
-        if device == "auto":
-            device = "cpu" if cpu else "cuda:0"
-        if (device == "cpu") != cpu:
-            raise EnvironmentUnavailable(f"reference does not target {device}")
-        if device.startswith("mlu:"):
-            import torch_mlu  # noqa: F401
-        if name == "cpu/histogram":
-            args = (data["indices"], case.parameters["columns"])
-            function = lambda keys, bins: histogram(keys, bins).float()
-        else:
-            args = getattr(data, "arguments", data)
-            function = functions[name]
-            if isinstance(function, str):
-                function = getattr(cpu_runtime, function)
-
-        def move(x):
-            if isinstance(x, torch.Tensor):
-                return x.to(device)
-            if not hasattr(x, "shape"):
-                return x
-            if x.dtype.name == "bfloat16":
-                return torch.from_numpy(x.view("uint16")).view(torch.bfloat16).to(device)
-            return torch.as_tensor(x, device=device)
-
-        args = tuple(move(x) for x in args)
-        state = {}
-        def run():
-            state["output"] = function(*args)
-        call = PreparedCall(run, lambda: state["output"], device=device, owners=args,
-                            metadata={"library": ("NumPy Philox and ATen RMSNorm" if cpu and name.endswith("dropout_residual_rms_norm") else "ATen composition"), "catalog_workload": name})
-        call = attach_device_call(call)
-        if device.startswith("cuda"):
-            call.result = lambda: map_leaves(state["output"], lambda x: x.cpu())
-        return call
-
-    if name in {"softmax", "weighted_rms_norm", "corpus/mojo/layer_norm_backward"} or name.startswith("group7/"):
-        return {"aten:source": Implementation("aten:source", lambda case, data, env: prepare(env.device == "cpu" or env.device == "auto", case, data, env))}
-    devices = (True, False)
-    return {key: Implementation(key, partial(prepare, cpu))
-            for cpu in devices for key in ["aten:cpu" if cpu else "aten:accelerator"]}
+ROW_FUNCTIONS = {
+    "corpus/weft/q4_k_projection": q4_projection,
+    "corpus/mojo/layer_norm_backward": bucketed_norm_backward,
+    "softmax": softmax,
+    "weighted_rms_norm": weighted_rms,
+    "group7/layer_norm_welford": welford_norm,
+    "group7/log_softmax_kl": log_softmax_kl,
+    "group7/cross_entropy": cross_entropy,
+    "group7/retention_recurrence": ordered_retention,
+    "group7/alibi_attention": partial(row_attention, "alibi"),
+    "group7/attention_unscaled_max": partial(row_attention, "unscaled"),
+    "group7/sliding_window_attention": partial(row_attention, "window"),
+    "corpus/triton/flaggems_histogram": lambda x: histogram(x, 256),
+    "corpus/triton/fused_add_rms_norm": "fused_add_rms_norm",
+    "corpus/mojo/dropout_residual_rms_norm": "dropout_residual_rms_norm",
+    "corpus/mojo/qkv_projection": "qkv_projection",
+    "corpus/mojo/selective_state_scan": "selective_state_scan",
+    "corpus/mojo/rotary_embedding_equivalent_index": "rotary_embedding_flat",
+    "corpus/cutile/grouped_flash_decode": grouped_split_decode,
+    "corpus/triton/moe_expert_projection": expert_projection,
+    "corpus/triton/flash_attention_backward": flash_backward,
+    "corpus/mojo/paged_mla_decode_partials": paged_split_decode,
+}

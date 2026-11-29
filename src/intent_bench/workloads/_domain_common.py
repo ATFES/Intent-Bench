@@ -5,11 +5,12 @@ from __future__ import annotations
 from functools import partial
 import numpy as np
 
-from compilerinfra_bench import attach_device_call, transfer_to_device
+from compilerinfra_bench import transfer_to_device
 
 from ..exits import resolve_backend_device, v2_implementation_names
-from ..implementations.v2_program import bind as bind_v2
+from ..implementations.v2_program import bind as bind_v2, resolve_variant_symbol
 from ..model import Implementation, Workload
+from ..providers import provider_implementations
 
 
 def bf16_tensor(rng, shape, scale=1.0):
@@ -37,18 +38,16 @@ def transfer_tensors(args, device):
 
 def register_group7_domain(suite, *, factory: str, specs: dict[str, dict]):
     """Declaratively register domain workloads into SuiteRegistry with caller source lines."""
-    from ..references.aten_rows import registrations as aten_rows
-
     v2_exits = v2_implementation_names()
     for name, cfg in specs.items():
         wname = "group7/" + name
-        aten_extra = list(aten_rows(wname).keys())
         suite.register(
             name=wname,
             family=cfg["family"],
             factory=factory,
             argument=name,
-            implementations=[*cfg["baselines"], *aten_extra, *v2_exits],
+            tags=(wname,),
+            implementations=v2_exits,
             oracle=cfg["oracle"],
             default_baseline=cfg.get("default_baseline"),
             source_file=cfg["source_file"],
@@ -62,26 +61,20 @@ def build_group7_workload(
     specs: dict[str, dict],
     inputs_fn,
     oracle_fn,
-    prepare_baseline_fn,
     tolerance_fn=None,
 ) -> Workload:
     cfg = specs[name]
     wname = "group7/" + name
 
-    def prepare(impl, case, data, env):
-        device = resolve_backend_device(env, impl)
-        if impl.startswith("intent-v2:"):
-            backend = impl.partition(":")[2]
-            return bind_v2(name, backend, transfer_tensors(data, device), env, device)
-        return attach_device_call(prepare_baseline_fn(name, impl, case, data, env, device))
+    def prepare_v2(impl, case, data, env):
+        device = resolve_backend_device(env, impl, tags=(wname,))
+        backend = impl.partition(":")[2]
+        symbol = resolve_variant_symbol(wname, name, case=case, env=env, device=device)
+        return bind_v2(symbol, backend, transfer_tensors(data, device), env, device)
 
-    impls = {
-        impl: Implementation(impl, partial(prepare, impl))
-        for impl in (*cfg["baselines"], *v2_implementation_names())
-    }
-    from ..references.aten_rows import registrations as aten_rows
-
-    impls.update(aten_rows(wname))
+    impls = provider_implementations(wname)
+    for impl in v2_implementation_names():
+        impls[impl] = Implementation(impl, partial(prepare_v2, impl))
     return Workload(
         wname,
         cfg["cases"](),

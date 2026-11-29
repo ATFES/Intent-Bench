@@ -9,12 +9,14 @@ from intent_bench.results import compare, table
 
 def test_retention_call_reads_gamma_at_launch():
     torch = pytest.importorskip("torch")
-    from intent_bench.workloads.attention import _prepare_baseline
+    from intent_bench import Environment
+    from intent_bench.workloads.attention import build
 
     x = torch.ones((1, 3, 1, 1), dtype=torch.bfloat16)
     gamma = torch.tensor([0.5])
-    call = _prepare_baseline("retention_recurrence", "aten:cpu", None,
-                             (x, x, x, gamma, 1.0), None, "cpu")
+    call = build("retention_recurrence").implementations["aten:cpu"].prepare(
+        None, (x, x, x, gamma, 1.0), Environment(device="cpu")
+    )
     for decay, expected in ((0.5, 1.75), (0.25, 1.3125)):
         gamma.fill_(decay)
         call.launch()

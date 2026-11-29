@@ -10,12 +10,13 @@ from compilerinfra_bench import SuiteRegistry
 
 from . import catalog as corpus_catalog
 from . import workloads as workloads_pkg
-from .exits import _BASELINE_DEVICE_KINDS, override_product_exits
+from .exits import override_product_exits
 from .loading import load
+from .providers import providers
 
 
 def build_registry(exits=None) -> SuiteRegistry:
-    suite = SuiteRegistry(loader=load, baseline_device_kinds=_BASELINE_DEVICE_KINDS)
+    suite = SuiteRegistry(loader=load, providers=providers())
     if exits is not None:
         with override_product_exits(exits):
             return _populate(suite)

@@ -8,7 +8,6 @@ from compilerinfra_bench import cnrt_timer
 from ..model import Implementation, PreparedCall, EnvironmentUnavailable
 
 NAMES = (
-    "cnnl",
     "intent:bangc",
     "intent-v2:bangc-direct",
     "intent-v2:bangc-double",
@@ -95,41 +94,31 @@ def prepare(name, impl, case, inputs, env):
             torch.from_numpy(v).to(env.device) if isinstance(v, np.ndarray) else v
             for v in inputs
         )
-        if impl == "cnnl":
-            from .cnnl_rows import RowOperator
+        from intentdsl.examples import rms_norm, softmax, softmax_f32
+        from .v2_program import bind_definition
 
-            operation = RowOperator(name, args, stream)
-            launch, close, compile = operation.launch, operation.close, None
-            result = lambda: operation.out.detach().cpu().numpy()
-            metadata["cold_compile"] = dict(
-                candidate_count=0, rows=[], library=operation.api
-            )
-        else:
-            from intentdsl.examples import rms_norm, softmax, softmax_f32
-            from .v2_program import bind_definition
+        fn = (
+            (softmax if inputs[0].dtype == np.float16 else softmax_f32)
+            if name == "softmax"
+            else rms_norm
+        )
+        spec = env.options.get("compilerinfra", {})
+        cfg = spec.get("configuration")
+        if impl.endswith(("-direct", "-double")):
+            mode = "direct" if impl.endswith("-direct") else "double-buffer"
+            from copy import deepcopy
 
-            fn = (
-                (softmax if inputs[0].dtype == np.float16 else softmax_f32)
-                if name == "softmax"
-                else rms_norm
-            )
-            spec = env.options.get("compilerinfra", {})
-            cfg = spec.get("configuration")
-            if impl.endswith(("-direct", "-double")):
-                mode = "direct" if impl.endswith("-direct") else "double-buffer"
-                from copy import deepcopy
-
-                cfg = deepcopy(spec.get("configuration") or {})
-                cfg.setdefault("nodes", {}).setdefault("dsa", {}).setdefault(
-                    "decisions", {}
-                )["levels/storage/dsa::supply"] = {
-                    "strategies": ["levels/storage/dsa::" + mode],
-                    "realizer": "levels/storage/dsa::stage-transfers",
-                }
-            prepared = bind_definition(fn, "bangc", args, env, env.device, configuration=cfg)
-            orig_res = prepared.result
-            prepared.result = lambda: orig_res().detach().cpu().numpy()
-            return prepared
+            cfg = deepcopy(spec.get("configuration") or {})
+            cfg.setdefault("nodes", {}).setdefault("dsa", {}).setdefault(
+                "decisions", {}
+            )["levels/storage/dsa::supply"] = {
+                "strategies": ["levels/storage/dsa::" + mode],
+                "realizer": "levels/storage/dsa::stage-transfers",
+            }
+        prepared = bind_definition(fn, "bangc", args, env, env.device, configuration=cfg)
+        orig_res = prepared.result
+        prepared.result = lambda: orig_res().detach().cpu().numpy()
+        return prepared
     return PreparedCall(
         launch,
         result,

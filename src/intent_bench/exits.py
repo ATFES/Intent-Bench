@@ -1,28 +1,16 @@
-"""Dynamic product exit discovery and device resolution for Intent-Bench."""
+"""Dynamic product exit discovery and provider-driven device resolution for Intent-Bench."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from functools import cache
+from typing import Sequence
 
 from compilerinfra_bench import ExitSpec, discover_product_exits, parse_exits_mapping, resolve_device_for_kind
 
 from .model import EnvironmentUnavailable
 
 _OVERRIDE_EXITS: dict[str, ExitSpec] | None = None
-
-_BASELINE_DEVICE_KINDS: dict[str, str] = {
-    "ggml": "cpu",
-    "aten:cpu": "cpu",
-    "inductor:cpu": "cpu",
-    "vllm:cpu": "cpu",
-    "mojo": "cpu",
-    "weft": "cpu",
-    "cnnl": "mlu",
-    "cub": "cuda",
-    "triton": "cuda",
-    "cutile": "cuda",
-}
 
 
 @cache
@@ -72,8 +60,14 @@ def v2_implementation_names(env=None) -> list[str]:
     return [f"intent-v2:{name}" for name in product_exits(env)]
 
 
-def resolve_backend_device(env, backend_or_impl: str | None = None, *, is_v2_exit: bool = False) -> str:
-    """Resolve and validate the execution device from product exit device_kind or baseline kind."""
+def resolve_backend_device(
+    env,
+    backend_or_impl: str | None = None,
+    *,
+    is_v2_exit: bool = False,
+    tags: Sequence[str] | str = (),
+) -> str:
+    """Resolve and validate the execution device from product exit or ReferenceProvider device_kinds."""
     requested = env.device
     if backend_or_impl is None:
         if requested == "auto":
@@ -87,7 +81,6 @@ def resolve_backend_device(env, backend_or_impl: str | None = None, *, is_v2_exi
         exits = product_exits(env)
         spec = exits.get(raw_exit)
         if spec is None:
-            # Handle configuration-specialized variants such as bangc-direct / bangc-double.
             base_exit = raw_exit.split("-", 1)[0]
             spec = exits.get(base_exit)
         if spec is None:
@@ -97,18 +90,29 @@ def resolve_backend_device(env, backend_or_impl: str | None = None, *, is_v2_exi
             raise EnvironmentUnavailable(err)
         return device
 
-    if backend_or_impl in _BASELINE_DEVICE_KINDS:
-        device, err = resolve_device_for_kind(
-            requested, _BASELINE_DEVICE_KINDS[backend_or_impl], label=backend_or_impl
-        )
+    from .providers import providers
+
+    kinds = providers().device_kinds_for_implementation(backend_or_impl, tags=tags)
+    if len(kinds) == 1:
+        device, err = resolve_device_for_kind(requested, kinds[0], label=backend_or_impl)
         if err is not None:
             raise EnvironmentUnavailable(err)
         return device
+    if kinds:
+        if requested == "auto":
+            import torch
+
+            if "cuda" in kinds and torch.cuda.is_available():
+                return "cuda:0"
+            return "cpu" if "cpu" in kinds else f"{kinds[0]}:0"
+        req_kind = requested.rsplit("/", 1)[-1].split(":", 1)[0]
+        if req_kind not in kinds:
+            joined = " or ".join(k.upper() for k in kinds)
+            raise EnvironmentUnavailable(f"{backend_or_impl} requires a {joined} environment")
+        return requested
 
     if requested == "auto":
         import torch
 
         return "cuda:0" if torch.cuda.is_available() else "cpu"
-    if backend_or_impl == "inductor" and requested.startswith("mlu:"):
-        raise EnvironmentUnavailable("inductor requires a CPU or CUDA environment")
     return requested
