@@ -10,55 +10,35 @@ Author programs live in the `Intent` repository under `examples/<domain>/` (load
 
 ## In-place installation and execution
 
-`Intent-Bench` depends on `compilerinfra-bench` from the public `Tianchen-ai/compilerinfra` repository. All compilation, numerical verification and timing execute locally on the target machine (cross-machine `scp`/`npy`/Base64 `WorkerSession` dispatch has been removed).
+`intentdsl-bench`, `compilerinfra-bench`, and `intentdsl` are published on PyPI. All compilation, numerical verification, and timing execute locally on the target machine (cross-machine `scp`/`npy`/Base64 `WorkerSession` dispatch has been removed). Author programs are loaded from an `Intent` checkout under `examples/<domain>/` via `INTENT_ROOT`.
 
 ### GPU / CPU hosts
 
-When `compilerinfra`, `Intent` and `Intent-Bench` are cloned side by side on the target machine:
+Install the prebuilt packages directly via `pip` on the target machine and point `INTENT_ROOT` at an `Intent` checkout:
 
 ```sh
-python -m pip install ../compilerinfra/python ../compilerinfra/bench
-python -m pip install -e .
+python -m pip install "intentdsl[cuda,cpu]" intentdsl-bench
+git clone https://github.com/Tianchen-ai/Intent.git
+git clone https://github.com/Tianchen-ai/Intent-Bench.git
+cd Intent-Bench
 export INTENT_ROOT="$PWD/../Intent"
 intent-bench describe softmax
 intent-bench run softmax --env examples/environments/gpu.json --case 64x1024-float16 --impl intent-v2:triton,triton --baseline triton --check-only
 intent-bench run softmax --env examples/environments/gpu.json --case 64x1024-float16 --impl intent-v2:triton,triton --baseline triton
 ```
 
-For a standalone checkout without `../compilerinfra`, install `compilerinfra-bench` directly from the public Git subdirectory:
+When developing `Intent-Bench` locally, run `python -m pip install -e .` for an editable install.
+
+### MLU370 hosts
+
+MLU370 hosts (glibc ≥2.28) install the exact same `intentdsl` `manylinux_2_28_x86_64` wheel without an LLVM/MLIR SDK; with Cambricon NeuWare (`/usr/local/neuware`) and `torch_mlu` installed on the host, install via `pip` and run in-place:
 
 ```sh
-python -m pip install "compilerinfra-bench @ git+https://github.com/Tianchen-ai/compilerinfra.git#subdirectory=bench"
-python -m pip install -e .
-```
-
-### MLU370 hosts (source build and in-place run)
-
-Before prebuilt wheels are published, build the `compilerinfra` SDK and `Intent` from source on an MLU370 host with Cambricon NeuWare (`/usr/local/neuware`) and `torch_mlu`, install the Python packages, and run `intent-bench` in-place:
-
-```sh
-# 1. Build and install CompilerInfra CMake SDK and Python packages
-cmake -S compilerinfra -B build/compilerinfra -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX="$PWD/.prefix"
-cmake --build build/compilerinfra && cmake --install build/compilerinfra
-python -m pip install ./compilerinfra/python ./compilerinfra/bench
-
-# 2. Build Intent native compiler and install Python package
-cmake -S Intent -B build/intent -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="$PWD/.prefix" \
-  -DCMAKE_INSTALL_PREFIX="$PWD/.prefix"
-cmake --build build/intent && cmake --install build/intent
-python -m pip install -e ./Intent/frontend/python
-
-# 3. Install Intent-Bench and run a BANG C workload in-place on MLU370
-python -m pip install -e ./Intent-Bench
+python -m pip install intentdsl intentdsl-bench
 export NEUWARE_HOME="${NEUWARE_HOME:-/usr/local/neuware}"
-export INTENT_ROOT="$PWD/Intent"
+export INTENT_ROOT="$PWD/../Intent"
 intent-bench run softmax \
-  --env ./Intent-Bench/examples/environments/mlu.json \
-  --compiler "$PWD/.prefix/bin/intent-compile" \
+  --env examples/environments/mlu.json \
   --case 64x1024-float16 \
   --impl intent-v2:bangc,cnnl \
   --baseline cnnl \
