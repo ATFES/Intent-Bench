@@ -19,6 +19,7 @@ _MAX_INDUCTOR_FX_NODES = 1000
 
 
 def _bounded_inductor_backend(gm, example_inputs):
+    import warnings
     from torch._inductor.compile_fx import compile_fx
 
     node_count = len(gm.graph.nodes)
@@ -27,7 +28,13 @@ def _bounded_inductor_backend(gm, example_inputs):
             f"TorchDynamo unrolled {node_count} FX nodes (>{_MAX_INDUCTOR_FX_NODES} limit; "
             "sequential Python loop lacks native Inductor loop lowering)"
         )
-    return compile_fx(gm, example_inputs)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "error",
+            message=r".*does not support bfloat16 compilation natively, skipping.*",
+            category=UserWarning,
+        )
+        return compile_fx(gm, example_inputs)
 
 
 def compile_with_inductor(fn: Callable[..., Any], *, max_fx_nodes: int = 1000) -> Callable[..., Any]:
@@ -38,6 +45,7 @@ def compile_with_inductor(fn: Callable[..., Any], *, max_fx_nodes: int = 1000) -
         return torch.compile(fn, backend=_bounded_inductor_backend)
 
     def _custom_bounded_backend(gm, example_inputs):
+        import warnings
         from torch._inductor.compile_fx import compile_fx
 
         node_count = len(gm.graph.nodes)
@@ -46,7 +54,13 @@ def compile_with_inductor(fn: Callable[..., Any], *, max_fx_nodes: int = 1000) -
                 f"TorchDynamo unrolled {node_count} FX nodes (>{max_fx_nodes} limit; "
                 "sequential Python loop lacks native Inductor loop lowering)"
             )
-        return compile_fx(gm, example_inputs)
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "error",
+                message=r".*does not support bfloat16 compilation natively, skipping.*",
+                category=UserWarning,
+            )
+            return compile_fx(gm, example_inputs)
 
     return torch.compile(fn, backend=_custom_bounded_backend)
 
