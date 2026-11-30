@@ -187,21 +187,31 @@ def prepare_pytorch_group7(name: str, impl: str, case, data, env):
 
     if name == "embedding_bag":
         table, indices, offsets = args
+        bags = case.parameters["bags"]
+        if offsets.shape[0] == bags + 1:
+            total_idx = int(offsets[-1].item())
+            indices_valid = indices[:total_idx] if total_idx < indices.shape[0] else indices
+            offsets_start = offsets[:-1]
+            include_last = False
+        else:
+            indices_valid = indices
+            offsets_start = offsets
+            include_last = True
 
         def eager_eb(tab, idx, off):
-            return F.embedding_bag(idx, tab, off, mode="mean", include_last_offset=True)
+            return F.embedding_bag(idx, tab, off, mode="mean", include_last_offset=include_last)
 
         fn = torch.compile(eager_eb) if is_inductor else eager_eb
 
         def launch():
-            state["out"] = fn(table, indices, offsets)
+            state["out"] = fn(table, indices_valid, offsets_start)
 
         return attach_device_call(
             PreparedCall(
                 launch,
                 lambda: state["out"],
                 device=device,
-                owners=args,
+                owners=(args, indices_valid, offsets_start),
                 metadata={
                     "library": f"PyTorch {'Inductor' if is_inductor else 'ATen'} embedding_bag ({device})"
                 },

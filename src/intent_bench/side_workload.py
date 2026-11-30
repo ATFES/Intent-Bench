@@ -174,14 +174,15 @@ def build(row, entries):
     )
     if entries.get("v2_symbol"):
         from .exits import resolve_backend_device, v2_exit_names
-        from .implementations.v2_program import bind
+        from .implementations.v2_program import bind, resolve_variant_symbol
 
         def v2(case, payload, env, backend):
             device = resolve_backend_device(env, backend, is_v2_exit=True)
             args = list(transfer_to_device(payload.arguments, device))
             if adapter := entries.get("v2_arguments"):
                 args = load(adapter)(*args)
-            return bind(entries["v2_symbol"], backend, args, env, device)
+            symbol = resolve_variant_symbol(row["name"], entries["v2_symbol"], case=case, env=env, device=device)
+            return bind(symbol, backend, args, env, device)
 
         for backend in v2_exit_names():
             name = "intent-v2:" + backend
