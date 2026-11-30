@@ -61,7 +61,7 @@ jobs:
             -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="$CI_ROOT/sdk"
           cmake --build sdk-build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
           cmake --install sdk-build
-          export CMAKE_PREFIX_PATH="$CI_ROOT/sdk${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+          export CMAKE_PREFIX_PATH="$CI_ROOT/sdk${ONEDNN_ROOT:+:$ONEDNN_ROOT}${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
           python -m pip install ./Intent
           unset INTENTDSL_LIBRARY
           export INTENT_ROOT="$CI_ROOT/Intent"
