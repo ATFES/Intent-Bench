@@ -4,10 +4,10 @@ from ..model import PreparedCall
 
 def prepare(name, implementation, arguments, environment):
     import torch
-    from ..corpus import PROJECT_ROOT
-    from ..corpus._common.loading import load_module
-    from ..corpus._common.measurement import functional_launch
-    from ..corpus.cpu.baselines.pytorch import cpu_runtime
+    from ..source_support import PACKAGE_ROOT as PROJECT_ROOT
+    from ..source_support import load_module
+    from ..source_support import functional_launch
+    from ..references import pytorch_cpu as cpu_runtime
 
     x = arguments[0]
     library = "PyTorch ATen CUDA"
@@ -37,7 +37,7 @@ def prepare(name, implementation, arguments, environment):
         from ..source_support import tilegym_source
         context = Context(environment.compiler, PROJECT_ROOT, None, "cutile", environment=environment)
         module = tilegym_source(context,
-            "corpus/gpu/baselines/cutile/tilegym/regularization/dropout/dropout.py", "author_dropout")
+            "references/tilegym/regularization/dropout/dropout.py", "author_dropout")
         values, seed, probability, inverse = arguments
         if inverse != 1/(1-probability):
             raise ValueError("native dropout requires inverse_keep_probability = 1/(1-p)")

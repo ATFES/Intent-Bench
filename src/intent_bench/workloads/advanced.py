@@ -123,7 +123,7 @@ def reference(name, args):
         output = advanced.mamba3_forward(*args)
         return output, tuple(args[-5:])
     if name == "paged_gqa_f16_reduction":
-        from ..corpus.cpu.baselines.pytorch.cpu_runtime import _paged_gqa_decode
+        from ..references.pytorch_cpu import _paged_gqa_decode
 
         return _paged_gqa_decode(*args[:6], args[-1]).half()
     if name == "fused_linear_cross_entropy":

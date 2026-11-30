@@ -241,7 +241,7 @@ def _prepare_aten_native_corpus(operation: str, case, data, env):
 
 def _prepare_aten_row(name: str, cpu_mode: str, case, data, env):
     import torch
-    from ..corpus.cpu.baselines.pytorch import cpu_runtime
+    from ..references import pytorch_cpu as cpu_runtime
     from ..references import aten_rows
 
     device = env.device

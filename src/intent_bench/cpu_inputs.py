@@ -13,7 +13,7 @@ def inputs_batched_row_affine():
     x = torch.randn(shape, dtype=torch.float32)
     scale = torch.randn(shape[:2], dtype=torch.float32)
     bias = torch.randn(shape[:2], dtype=torch.float32)
-    return InputBundle((x, scale, bias), 'intent.examples.kernels.pointwise.batched_affine:batched_row_affine', 'corpus/cpu/baselines/mojo/modular/pointwise/batched_affine/batched_affine_runtime.py', None, None, ())
+    return InputBundle((x, scale, bias), 'intent.examples.kernels.pointwise.batched_affine:batched_row_affine', 'references/modular_mojo/modular/pointwise/batched_affine/batched_affine_runtime.py', None, None, ())
 
 def inputs_integer_log2_floor():
     values = torch.randint(1, 1 << 30, (262144,), dtype=torch.int32)
@@ -27,17 +27,17 @@ def inputs_paired_sum_product():
 def inputs_weighted_rms_norm():
     x = torch.randn((8192, 4096), dtype=torch.float32)
     weight = torch.randn((4096,), dtype=torch.float32)
-    return InputBundle((x, weight, 1.0 / 4096, 1e-06), 'intent.examples.kernels.normalization.rms_norm:weighted_rms_norm', 'corpus/cpu/baselines/mojo/modular/normalization/rms_norm/rms_norm_runtime.py', None, None, ())
+    return InputBundle((x, weight, 1.0 / 4096, 1e-06), 'intent.examples.kernels.normalization.rms_norm:weighted_rms_norm', 'references/modular_mojo/modular/normalization/rms_norm/rms_norm_runtime.py', None, None, ())
 
 def inputs_stable_softmax():
     x = torch.randn((8192, 8192), dtype=torch.float32)
-    return InputBundle((x,), 'intent.examples.kernels.normalization.softmax:stable_softmax', 'corpus/cpu/baselines/mojo/modular/normalization/softmax/softmax_runtime.py', None, None, ())
+    return InputBundle((x,), 'intent.examples.kernels.normalization.softmax:stable_softmax', 'references/modular_mojo/modular/normalization/softmax/softmax_runtime.py', None, None, ())
 
 def inputs_weighted_layer_norm():
     x = torch.randn((8192, 4096), dtype=torch.float32)
     weight = torch.randn((4096,), dtype=torch.float32)
     bias = torch.randn((4096,), dtype=torch.float32)
-    return InputBundle((x, weight, bias, 1.0 / 4096, 1e-06), 'intent.examples.kernels.normalization.layer_norm:weighted_layer_norm', 'corpus/cpu/baselines/mojo/modular/normalization/layer_norm/layer_norm_runtime.py', None, None, ())
+    return InputBundle((x, weight, bias, 1.0 / 4096, 1e-06), 'intent.examples.kernels.normalization.layer_norm:weighted_layer_norm', 'references/modular_mojo/modular/normalization/layer_norm/layer_norm_runtime.py', None, None, ())
 
 def inputs_flaggems_logsumexp():
     x = torch.randn((8192, 8192), dtype=torch.float32)
@@ -87,7 +87,7 @@ def inputs_fused_add_rms_norm():
 def inputs_dense_gemm_f32():
     a = torch.randn((1024, 1024), dtype=torch.float32)
     b = torch.randn((1024, 1024), dtype=torch.float32)
-    return InputBundle((a, b), 'intent.examples.kernels.contraction.gemm:gemm_f32', 'corpus/cpu/baselines/mojo/modular/contraction/gemm/gemm_runtime.py', None, None, ())
+    return InputBundle((a, b), 'intent.examples.kernels.contraction.gemm:gemm_f32', 'references/modular_mojo/modular/contraction/gemm/gemm_runtime.py', None, None, ())
 
 def inputs_dense_gemm():
     a = torch.randn((4096, 4096), dtype=torch.float16)
@@ -259,12 +259,12 @@ def inputs_block_sparse_gemm():
 def inputs_causal_attention_f32():
     q = torch.randn((8, 128, 32), dtype=torch.float32)
     (k, v) = (torch.randn_like(q), torch.randn_like(q))
-    return InputBundle((q, k, v, 32 ** (-0.5)), 'intent.examples.kernels.streaming.attention_f32:causal_attention_f32', 'corpus/cpu/baselines/mojo/intentdsl/attention/causal/causal_runtime.py', None, None, ())
+    return InputBundle((q, k, v, 32 ** (-0.5)), 'intent.examples.kernels.streaming.attention_f32:causal_attention_f32', 'references/modular_mojo/intentdsl/attention/causal/causal_runtime.py', None, None, ())
 
 def inputs_causal_linear_attention_f32():
     q = torch.randn((8, 128, 32), dtype=torch.float32)
     (k, v) = (torch.randn_like(q), torch.randn_like(q))
-    return InputBundle((q, k, v), 'intent.examples.kernels.streaming.attention_f32:causal_linear_attention_f32', 'corpus/cpu/baselines/mojo/intentdsl/attention/linear/linear_runtime.py', None, None, ())
+    return InputBundle((q, k, v), 'intent.examples.kernels.streaming.attention_f32:causal_linear_attention_f32', 'references/modular_mojo/intentdsl/attention/linear/linear_runtime.py', None, None, ())
 
 def inputs_flash_attention_bf16():
     dimension = 128
@@ -993,7 +993,7 @@ def inputs_token_sparse_mla_value_prefill():
     return InputBundle((query, query_rope, key, value, key_rope, selected, 192 ** (-0.5)), 'intent.examples.kernels.streaming.mla:token_sparse_mla_value_prefill', 'token_sparse_mla_value_prefill', None, None, ())
 
 def inputs_sparse_2to4_gemm():
-    from .corpus.cpu.baselines.pytorch.cpu_runtime import make_sparse_2to4_inputs
+    from .references.pytorch_cpu import make_sparse_2to4_inputs
     m, n, k = 8192, 14336, 8192
     compressed, metadata = make_sparse_2to4_inputs(m, k)
     rhs = torch.randn((k, n), dtype=torch.float16)

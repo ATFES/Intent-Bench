@@ -728,7 +728,7 @@ def prepare_aten_row_inductor(name: str, case, data, env):
     """Generic TorchInductor wrapper around `aten_rows.ROW_FUNCTIONS` and `cpu/histogram`."""
     import torch
 
-    from ..corpus.cpu.baselines.pytorch import cpu_runtime
+    from ..references import pytorch_cpu as cpu_runtime
     from ..exits import resolve_backend_device
     from ..model import PreparedCall
     from ..references import aten_rows

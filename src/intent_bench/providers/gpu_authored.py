@@ -52,8 +52,8 @@ def _prepare_elementwise_gpu(name: str, impl: str, case, inputs, env):
 
 def _prepare_group7_gpu(name: str, impl: str, case, data, env):
     import torch
-    from ..corpus import PROJECT_ROOT
-    from ..corpus._common.loading import load_module
+    from ..source_support import PACKAGE_ROOT as PROJECT_ROOT
+    from ..source_support import load_module
     from ..exits import resolve_backend_device
     from ..implementations.context import Context
     from ..source_support import tilegym_source
@@ -68,7 +68,7 @@ def _prepare_group7_gpu(name: str, impl: str, case, data, env):
         ctx = Context(env.compiler, PROJECT_ROOT, None, "cutile", environment=env)
         module = tilegym_source(
             ctx,
-            "corpus/gpu/baselines/cutile/tilegym/attention/sliding_window/swa_attention.py",
+            "references/tilegym/attention/sliding_window/swa_attention.py",
             "group7_swa",
         )
 
@@ -92,7 +92,7 @@ def _prepare_group7_gpu(name: str, impl: str, case, data, env):
         ctx = Context(env.compiler, PROJECT_ROOT, None, "cutile", environment=env)
         module = tilegym_source(
             ctx,
-            "corpus/gpu/baselines/cutile/tilegym/attention/dense/attention.py",
+            "references/tilegym/attention/dense/attention.py",
             "group7_fmha_variant",
         )
 
@@ -114,7 +114,7 @@ def _prepare_group7_gpu(name: str, impl: str, case, data, env):
         targets_i64 = targets.to(torch.int64)
         runtime = load_module(
             PROJECT_ROOT
-            / "corpus/gpu/baselines/triton/liger-kernel/loss/cross_entropy/cross_entropy_runtime.py",
+            / "references/liger-kernel/loss/cross_entropy/cross_entropy_runtime.py",
             "group7_liger_cross_entropy",
         )
         source = runtime.source

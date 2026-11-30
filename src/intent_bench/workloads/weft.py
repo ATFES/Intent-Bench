@@ -72,7 +72,7 @@ def prepare_weft_source(kernel: str, args, env):
     linear = kernel == "causal_linear_attention_f32"
     ime = matrix or kernel.endswith("_ime")
     check_execution(env, ime)
-    prefix = "corpus/cpu/baselines/triton_weft/"
+    prefix = "references/triton_weft/"
     if projection:
         n, g, _ = args[0].shape
         return prepare(

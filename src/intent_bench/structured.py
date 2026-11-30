@@ -37,7 +37,7 @@ def cpu_workload(row, factory):
             return factory()
 
     def oracle(case, data):
-        from .corpus.cpu.baselines.pytorch import cpu_runtime
+        from .references import pytorch_cpu as cpu_runtime
 
         output = getattr(cpu_runtime, data.reference)(*data.arguments)
         return observed(output, data)
@@ -50,7 +50,7 @@ def cpu_workload(row, factory):
 
         torch.set_num_threads(env.threads)
         if data.reference.endswith(".py"):
-            from .corpus import PROJECT_ROOT
+            from .source_support import PACKAGE_ROOT as PROJECT_ROOT
 
             prepare = load(str(PROJECT_ROOT / data.reference) + ":prepare")
             call = prepare(
@@ -65,7 +65,7 @@ def cpu_workload(row, factory):
                 timing="cpu_native_monotonic",
                 metadata=metadata,
             )
-        from .corpus.cpu.baselines.pytorch import cpu_runtime
+        from .references import pytorch_cpu as cpu_runtime
 
         state = {}
         initial = clone(data.arguments)

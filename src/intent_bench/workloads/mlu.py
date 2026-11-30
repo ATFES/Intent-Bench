@@ -43,7 +43,7 @@ def build(name):
             return np.maximum(a, 0).astype(out_dt)
         if name == "gelu":
             import torch
-            from ..corpus.cpu.baselines.pytorch.cpu_runtime import gelu
+            from ..references.pytorch_cpu import gelu
 
             return gelu(torch.from_numpy(arrays[0])).numpy()
         if name == "softmax":
@@ -60,7 +60,7 @@ def build(name):
 
         intent_environment(env)
         import torch
-        from ..corpus import PROJECT_ROOT
+        from ..source_support import PACKAGE_ROOT as PROJECT_ROOT
         from ..implementations.bangc import prepare_program
         from ..implementations.context import Context
 

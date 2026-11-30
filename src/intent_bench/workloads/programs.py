@@ -169,7 +169,7 @@ def _q4_reference(values, env, implementation):
                 import torch
                 from ..providers._common import attach_inductor_warmup, compile_with_inductor
                 from ..references.aten_rows import q4_projection
-                from ..corpus._common.measurement import functional_launch
+                from ..source_support import functional_launch
                 device = _device(env, implementation)
                 if device.startswith("mlu"):
                     import torch_mlu
@@ -240,7 +240,7 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
         return _q4_reference(values, env, implementation)
     import torch
     from intent.examples.programs.inputs import Array
-    from ..corpus._common.measurement import functional_launch
+    from ..source_support import functional_launch
 
     device = _device(env, implementation)
     if implementation in {"cnnl", "oracle"} and device.startswith(("mlu:", "npu:")):
@@ -343,11 +343,11 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
                     from ..implementations.max_rope import prepare
                     return self.bind(prepare(arguments, env), arguments, mutable)
                 from types import SimpleNamespace
-                from ..corpus.cpu.baselines.mojo.modular.normalization.layer_norm.layer_norm_runtime import prepare
+                from ..references.modular_mojo.modular.normalization.layer_norm.layer_norm_runtime import prepare
                 native = prepare(SimpleNamespace(workers=env.threads, executable=env.options.get("mojo")),
                                  *arguments)
                 metadata = {"library": "MAX rowwise LayerNorm moments",
-                            "reference_source": "corpus/cpu/baselines/mojo/modular/normalization/layer_norm/layer_norm.mojo"}
+                            "reference_source": "references/modular_mojo/modular/normalization/layer_norm/layer_norm.mojo"}
                 call = PreparedCall(native.launch, native.result, device=device,
                     timing="cpu_native_monotonic", owners=native, metadata=metadata,
                     native_measure=lambda settings: sample_timer(native, settings, lambda: None, metadata=metadata))
@@ -365,8 +365,8 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
             x = arguments[0]
             source = "PyTorch ATen "+device.split(":")[0].upper()
             if implementation == "triton":
-                from ..corpus import PROJECT_ROOT
-                from ..corpus._common.loading import load_module
+                from ..source_support import PACKAGE_ROOT as PROJECT_ROOT
+                from ..source_support import load_module
                 paths = {
                     "softmax": "triton/normalization/softmax/02-fused-softmax_runtime.py",
                     "layer_norm": "triton/normalization/layer_norm/05-layer-norm_runtime.py",
@@ -388,12 +388,12 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
                     function = lambda: runtime.LigerEmbeddingFunction.apply(*arguments)
                 source = str(path)
             elif implementation == "cutile":
-                from ..corpus import PROJECT_ROOT
+                from ..source_support import PACKAGE_ROOT as PROJECT_ROOT
                 from ..implementations.context import Context
                 from ..source_support import tilegym_source
                 context = Context(env.compiler, PROJECT_ROOT, None, "cutile", environment=env)
                 path = ("activation/relu/relu.py" if name == "relu" else "gemm/batched/bmm.py")
-                module = tilegym_source(context, "corpus/gpu/baselines/cutile/tilegym/"+path, "author_"+name)
+                module = tilegym_source(context, "references/tilegym/"+path, "author_"+name)
                 function = (lambda: module.relu(x)) if name == "relu" else (
                     lambda: module.bmm(*arguments, transpose_a=False, transpose_b=False,
                                        static_persistent=True, compiler_timeout=60))
