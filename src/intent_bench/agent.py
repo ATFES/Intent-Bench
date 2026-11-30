@@ -34,13 +34,14 @@ def evaluate(args):
     def prepare(function,call):
         call=call.to_device(args.device)
         from .trees import clone, restore
+        from .storage import byte_storage
         initial=clone((call.args,call.kwargs))
         state={}
         def run():
             value=call.call(function)
             if call.bound.get('out') is not None and value is not call.bound['out']:
                 raise ValueError("the task out buffer must be returned")
-            if args.task=='permute_copy' and value.untyped_storage().data_ptr()==call.bound['input'].untyped_storage().data_ptr():
+            if args.task=='permute_copy' and byte_storage(value).data_ptr()==byte_storage(call.bound['input']).data_ptr():
                 raise ValueError("permute_copy requires a fresh output allocation")
             state['output']=value
         def outputs():
