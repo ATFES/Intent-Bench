@@ -33,11 +33,54 @@ def destination(environment, workload, explicit=None):
     return output_root(environment.output_root)/"latest"/component(environment.name)/component(workload)
 
 
+def toolchain_env_variables(environment) -> dict[str, str]:
+    variables: dict[str, str] = {}
+    opts = environment.options
+    intent_opts = opts.get("intent", {}) if isinstance(opts.get("intent"), dict) else {}
+    mojo_bin = opts.get("mojo") or (intent_opts.get("mojo", {}) or {}).get("compiler")
+    if mojo_bin:
+        variables["INTENT_MOJO"] = str(mojo_bin)
+        variables["INTENT_BENCH_MOJO"] = str(mojo_bin)
+    dnnl = opts.get("dnnl_prefix") or (intent_opts.get("mojo", {}) or {}).get("dnnl_prefix")
+    if dnnl:
+        variables["ONEDNN_ROOT"] = str(dnnl)
+    neuware = opts.get("neuware") or (intent_opts.get("bangc", {}) or {}).get("neuware")
+    if neuware:
+        variables["NEUWARE_HOME"] = str(neuware)
+    for option, names in (
+        ("weft_compiler", ("INTENT_WEFT_COMPILER", "WEFT_COMPILER")),
+        ("triton_ptxas", ("TRITON_PTXAS_PATH",)),
+        ("triton_ptxas_blackwell", ("TRITON_PTXAS_BLACKWELL_PATH",)),
+        ("cncc", ("INTENT_BANGC_CNCC",)),
+    ):
+        if option in opts:
+            for name in names:
+                variables[name] = str(opts[option])
+    if environment.device == "cpu":
+        variables["INTENT_CPU_THREADS"] = str(environment.threads)
+    return variables
+
+
 def worker_root():
     selected = os.environ.get("INTENT_BENCH_RUN_DIR")
     if not selected:
         raise RuntimeError("worker preparation requires the Bench run service")
     return output_root()/"work"
+
+
+@contextmanager
+def apply_toolchain_env(environment):
+    variables = toolchain_env_variables(environment)
+    previous = {key: os.environ.get(key) for key in variables}
+    os.environ.update(variables)
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 @contextmanager
@@ -74,16 +117,7 @@ def run_output(environment, workload, explicit=None, *, execution=True):
             "TMPDIR": str(root/"work"/"tmp"), "PYTHONDONTWRITEBYTECODE": "1",
         }
         Path(variables["TMPDIR"]).mkdir(parents=True, exist_ok=True)
-        for option, names in (("mojo", ("INTENT_MOJO", "INTENT_BENCH_MOJO")),
-                              ("weft_compiler", ("INTENT_WEFT_COMPILER", "WEFT_COMPILER")),
-                              ("triton_ptxas", ("TRITON_PTXAS_PATH",)),
-                              ("triton_ptxas_blackwell", ("TRITON_PTXAS_BLACKWELL_PATH",)),
-                              ("cncc", ("INTENT_BANGC_CNCC",))):
-            if option in environment.options:
-                for name in names:
-                    variables[name] = str(environment.options[option])
-        if environment.device=="cpu":
-            variables["INTENT_CPU_THREADS"]=str(environment.threads)
+        variables.update(toolchain_env_variables(environment))
         previous = {key: os.environ.get(key) for key in variables}
         os.environ.update(variables)
         import tempfile

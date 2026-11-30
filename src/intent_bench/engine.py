@@ -167,6 +167,33 @@ def benchmark(
     observer=None,
     oracle_output=None,
 ):
+    from .output import apply_toolchain_env
+
+    env = environment or Environment()
+    with apply_toolchain_env(env):
+        return _benchmark_impl(
+            workload,
+            implementations,
+            environment=env,
+            measurement=measurement,
+            baseline=baseline,
+            seed=seed,
+            observer=observer,
+            oracle_output=oracle_output,
+        )
+
+
+def _benchmark_impl(
+    workload: Workload,
+    implementations: Sequence[str | Implementation] | None = None,
+    *,
+    environment: Environment | None = None,
+    measurement: Measurement | None = None,
+    baseline: str | None = None,
+    seed: int = 0,
+    observer=None,
+    oracle_output=None,
+):
     env, settings = environment or Environment(), measurement or Measurement()
     if oracle_output is not None and not workload.materialized_inputs:
         raise NotImplementedError(

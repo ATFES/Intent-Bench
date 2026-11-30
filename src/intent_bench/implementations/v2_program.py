@@ -379,10 +379,20 @@ def bind_definition(
     prebound_outputs = _try_allocate_sentinel_outputs(kernel, args, device, guard)
 
     measured = {"artifact_file": options["artifact_file"]} if options.get("artifact_file") else {}
-    if prebound_outputs is not None:
-        call = kernel.prepare(*args, outputs=prebound_outputs, **measured)
-    else:
-        call = kernel.prepare(*args, **measured)
+    try:
+        if prebound_outputs is not None:
+            call = kernel.prepare(*args, outputs=prebound_outputs, **measured)
+        else:
+            call = kernel.prepare(*args, **measured)
+    except (FileNotFoundError, ImportError, ModuleNotFoundError):
+        raise
+    except Exception as exc:
+        if not getattr(exc, "stage", None) and not getattr(exc, "status", None):
+            try:
+                exc.stage = "compile"
+            except Exception:
+                pass
+        raise
     if "row_id" in options:
         call = call.bind_row(options["row_id"])
 
