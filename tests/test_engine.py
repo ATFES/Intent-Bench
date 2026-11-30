@@ -314,3 +314,89 @@ def test_provenance_records_cimeas1_and_rejects_commit_or_stale_mismatch():
     assert row_fail.status == "compilation_failed"
     assert row_fail.error.startswith("[provenance_mismatch:")
     assert "mock_launcher" in row_fail.error
+
+
+def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
+    import fcntl
+    from compilerinfra_bench import device_window, evaluate_round_dispersion
+    from intent_bench.results import table
+    from intent_bench.service import RunOutcome
+
+    shared_locks = tmp_path / "shared_locks"
+    monkeypatch.setenv("COMPILERINFRA_BENCH_LOCK_DIR", str(shared_locks))
+
+    def make_steady_prepare(samples):
+        def prepare(case, args, env):
+            out = args[0] + 1
+            return PreparedCall(
+                launch=lambda: None,
+                result=lambda: out,
+                native_measure=lambda settings: list(samples),
+                timing="mock_native",
+                device="cpu",
+            )
+
+        return prepare
+
+    # 1. Gross within-run dispersion (IQR/median >= 25% and IQR >= 0.02 ms) marks row contended.
+    wl_disp = Workload(
+        "contended_disp",
+        [Case("one")],
+        lambda c, s: (np.ones(4, dtype=np.float32),),
+        {
+            "base": Implementation("base", make_steady_prepare([8.00, 8.05, 8.02, 8.01, 8.03, 8.02])),
+            "noisy": Implementation("noisy", make_steady_prepare([7.02, 7.10, 15.80, 15.90, 7.05, 15.84])),
+        },
+        oracle=lambda c, a: a[0] + 1,
+    )
+    rows = benchmark(wl_disp, baseline="base", measurement=Measurement(samples=6, warmup=0))
+    base_row, noisy_row = rows
+    assert base_row.status == "passed"
+    assert noisy_row.correctness == "passed"
+    assert noisy_row.status == "contended"
+    assert noisy_row.speedup is None
+    assert "IQR/median=" in noisy_row.error
+    assert RunOutcome(rows, tmp_path).exit_code == 1
+    cli_text = table(rows)
+    assert "WARNING [contended]:" in cli_text
+    assert "contended" in cli_text
+
+    # 2. External CPU occupancy marks row contended even when within-run IQR is tight.
+    from compilerinfra_bench.devices import find_device_adapter
+
+    cpu_adapter = find_device_adapter("cpu")
+    monkeypatch.setattr(cpu_adapter, "begin_occupancy_probe", lambda dev: {"mock": True})
+    monkeypatch.setattr(
+        cpu_adapter,
+        "end_occupancy_probe",
+        lambda dev, snap: {
+            "contended": True,
+            "reason": "external processes on timed CPUs (0..7) consumed 12 ticks",
+        },
+    )
+    wl_occ = Workload(
+        "contended_occ",
+        [Case("one")],
+        lambda c, s: (np.ones(4, dtype=np.float32),),
+        {"cand": Implementation("cand", make_steady_prepare([7.02, 7.03, 7.01, 7.02, 7.04, 7.02]))},
+        oracle=lambda c, a: a[0] + 1,
+    )
+    occ_row, = benchmark(wl_occ, measurement=Measurement(samples=6, warmup=0))
+    assert occ_row.status == "contended"
+    assert "consumed 12 ticks" in occ_row.error
+
+    # 3. Cross-round median drift catches Codex Round 26 jump (7.02 ms -> 15.84 ms).
+    drift = evaluate_round_dispersion(
+        [[7.01, 7.02, 7.03, 7.02], [15.80, 15.84, 15.88, 15.84], [7.09, 7.10, 7.11, 7.10]]
+    )
+    assert drift["contended"] is True
+    assert drift["rel_drift"] > 1.0
+
+    # 4. Shared lock (`x86.lock`) is created/acquired and re-entrant when already held by outer flock.
+    expected_shared = shared_locks / cpu_adapter.shared_lock_names("cpu")[0]
+    assert expected_shared.is_file()
+    with expected_shared.open("a") as outer_fd:
+        fcntl.flock(outer_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with device_window("cpu", lock_dir=tmp_path / "inner_locks"):
+            pass
+

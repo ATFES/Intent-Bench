@@ -70,6 +70,18 @@ def apply_provenance_verdict(row: Result) -> None:
         row.error = summary
 
 
+def apply_contention_verdict(row: Result, settings: Measurement) -> None:
+    if not settings.enabled:
+        return
+    cont = row.metadata.get("contention")
+    if not isinstance(cont, dict) or not cont.get("contended"):
+        return
+    summary = str(cont.get("summary") or "contended")
+    if row.status in {"passed", "unchecked"}:
+        row.status = "contended"
+        row.error = f"contended: {summary}"
+
+
 def _record_provenance(row: Result, call: Any, env: Environment, *, error: BaseException | None = None) -> None:
     call_prov = None
     if call is not None and getattr(call, "provenance", None) is not None:
@@ -108,7 +120,12 @@ def execute_dual_oracle(
             reference_call = workload.oracle.prepare(case, clone(inputs), env)
             if reference_call.compile:
                 reference_call.compile()
-            with device_window(reference_call.device, lock_dir=_lock_dir(env), busy_error=DeviceBusy):
+            with device_window(
+                reference_call.device,
+                lock_dir=_lock_dir(env),
+                busy_error=DeviceBusy,
+                acquire_shared_locks=False,
+            ):
                 reset_call(reference_call)
                 reference_call.launch()
                 synchronize_call(reference_call)
@@ -128,7 +145,12 @@ def execute_dual_oracle(
                 fp64_call = workload.oracle.prepare(case, promoted_inputs, target_env)
                 if fp64_call.compile:
                     fp64_call.compile()
-                with device_window(fp64_call.device, lock_dir=_lock_dir(target_env), busy_error=DeviceBusy):
+                with device_window(
+                    fp64_call.device,
+                    lock_dir=_lock_dir(target_env),
+                    busy_error=DeviceBusy,
+                    acquire_shared_locks=False,
+                ):
                     reset_call(fp64_call)
                     fp64_call.launch()
                     synchronize_call(fp64_call)
@@ -468,6 +490,7 @@ def _benchmark_impl(
                         "reference_failed": "reference_failed",
                     }[row.correctness]
                     _record_provenance(row, call, env)
+                    apply_contention_verdict(row, settings)
                     if call.tuning_report is not None:
                         selection = call.tuning_report()
                         row.metadata["selection"] = selection
