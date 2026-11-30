@@ -1,14 +1,13 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "intentdsl-bench"
-dynamic = ["version"]
+version = "0.3.0"
 description = "Extensible operator correctness and performance comparisons"
 readme = "README.md"
-license = "Apache-2.0"
-license-files = ["LICENSE", "THIRD_PARTY.md", "src/intent_bench/references/*/LICENSE"]
+license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "compilerinfra-bench==0.6.0"]
 
