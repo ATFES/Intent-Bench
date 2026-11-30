@@ -429,7 +429,7 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
             call = functional_launch(function)
             call.device = device
             call.owners = arguments
-            if device == "cpu" and implementation == "aten:source":
+            if device == "cpu" and implementation in {"torch", "aten:source"}:
                 call = attach_device_call(call)
             if device.startswith("mlu:"):
                 import torch_mlu
@@ -457,7 +457,7 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
         call.synchronize = stream.synchronize
         call.native_measure = lambda settings: cnrt_timer(call.launch, stream, settings, call.reset)
         call.timing = "cnrt_notifier"
-    if implementation == "aten:source" and device == "cpu":
+    if implementation in {"torch", "aten:source"} and device == "cpu":
         attach_device_call(context.invocation)
     context.invocation.metadata.update(author_program=name, input_profile="installed author program")
     from dataclasses import replace
