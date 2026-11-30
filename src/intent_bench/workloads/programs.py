@@ -544,19 +544,31 @@ def build(name):
     elif name == "moe_alignment":
         def canonicalize(out):
             import torch
-            from intent.examples.kernels.routing.moe_align import BLOCK_SIZE
-            from ..sides.cutile_moe_alignment_source import _canonical_alignment
+
+            block_size = 128
+            experts = 64
             if isinstance(out, dict):
-                if out["block_size"] != BLOCK_SIZE:
+                if out["block_size"] != block_size:
                     raise AssertionError("MoE alignment block size differs")
                 items = (out["route_ids"], out["expert_blocks"], out["total_padded"])
             else:
                 items = out
-            tensors = tuple(
+            sorted_ids, expert_ids, total = (
                 v.detach().cpu() if isinstance(v, torch.Tensor) else torch.as_tensor(v)
                 for v in items
             )
-            return _canonical_alignment(*tensors)
+            total_value = int(total.reshape(-1)[0].item())
+            blocks = total_value // block_size
+            canonical_ids = sorted_ids[:total_value].clone()
+            active_experts = expert_ids[:blocks]
+            for expert in range(experts):
+                expert_blocks = torch.nonzero(active_experts == expert).flatten()
+                if expert_blocks.numel() == 0:
+                    continue
+                begin = int(expert_blocks[0].item()) * block_size
+                end = (int(expert_blocks[-1].item()) + 1) * block_size
+                canonical_ids[begin:end] = torch.sort(canonical_ids[begin:end]).values
+            return (canonical_ids, active_experts, total)
     cases = ([Case("author"), Case("subnormal_ftz", {"allow_subnormal_ftz": True})]
              if name == "batched_gemm" else [Case("author")])
     return Workload("program/"+name, cases, lambda case, seed: author_inputs(name, seed),

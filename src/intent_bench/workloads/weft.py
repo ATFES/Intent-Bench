@@ -67,6 +67,7 @@ def q4_projection_reference(weights, activation, *, fp64=False):
 def prepare_weft_source(kernel: str, args, env):
     from ..implementations.triton_weft_source import prepare
 
+    args = tuple(x.detach().cpu().numpy() if hasattr(x, "detach") else np.asarray(x) for x in args)
     projection = kernel.startswith("q4_k")
     matrix = kernel.startswith("i8_")
     linear = kernel == "causal_linear_attention_f32"

@@ -1,8 +1,21 @@
 """Small independent cases complement the retained production profiles."""
 
-from ..catalog import ADVANCED_OPERATIONS as NAMES
 from ..model import Case, Implementation, Workload
 from ..providers import provider_implementations
+
+NAMES = (
+    "scaled_fp8_gemm",
+    "fused_linear_cross_entropy",
+    "flash_attention_bias",
+    "flash_varlen_attention",
+    "chunk_retention",
+    "flash_attention_inline",
+    "flash_attention_select",
+    "flash_attention_full_causal_stream",
+    "mamba3_siso_step",
+    "mamba3_siso_forward",
+    "paged_gqa_f16_reduction",
+)
 
 
 def data(name, case, seed):

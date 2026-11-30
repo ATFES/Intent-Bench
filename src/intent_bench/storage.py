@@ -9,10 +9,8 @@ import numpy as np
 
 def record_types():
     from compilerinfra_bench import ProbeSpec, ToleranceOverride
-    from .sides.norm_inputs import Arguments
-    from .structured import InputBundle, KernelSymbol
-    return {kind.__name__: kind for kind in
-            (InputBundle, KernelSymbol, ToleranceOverride, ProbeSpec, Arguments)}
+
+    return {kind.__name__: kind for kind in (ToleranceOverride, ProbeSpec)}
 
 
 def numpy_dtype(name):

@@ -7,7 +7,7 @@ from functools import partial
 from compilerinfra_bench import ProviderClaim, ReferenceProvider, SemanticTier, attach_device_call, map_leaves
 
 from ..model import EnvironmentUnavailable, PreparedCall
-from ._common import group7_claim, prepare_oracle_pytorch, program_claim, side_entry_claim
+from ._common import group7_claim, prepare_oracle_pytorch, program_claim
 
 _ALL_GROUP7 = (
     "sliding_window_attention",
@@ -236,7 +236,67 @@ def _prepare_advanced_torch(name: str, case, args, env):
 def _prepare_aten_native_corpus(operation: str, case, data, env):
     from ..implementations.aten_cpu import prepare
 
-    return prepare(operation, data.arguments, env)
+    args = getattr(data, "arguments", data)
+    return prepare(operation, args, env)
+
+
+def _prepare_layer_norm_backward_cpu(case, data, env):
+    from ..implementations.aten_cpu import prepare
+
+    args = getattr(data, "arguments", data)
+    call = prepare("layer_norm_backward", args, env)
+    call.tolerance = (None, None, None)
+    return call
+
+
+def _prepare_layer_norm_backward_device(case, data, env):
+    import torch
+
+    device = env.device
+    if device.startswith("mlu:"):
+        import torch_mlu  # noqa: F401
+    elif not device.startswith("cuda"):
+        raise EnvironmentUnavailable("the native accelerator implementation requires a CUDA or MLU device")
+    args = getattr(data, "arguments", data)
+    x, dy, weight, mean, inv, scale = args
+    if scale != 1 / x.shape[1]:
+        raise ValueError("ATen requires inverse_features to match the input")
+    x, dy, weight, mean, inv = (t.to(device) for t in (x, dy, weight, mean, inv))
+    mean, inv = mean.reshape(-1, 1), inv.reshape(-1, 1)
+    gain = torch.empty_like(weight, dtype=torch.float32)
+    bias = torch.zeros_like(gain)
+    outputs = (torch.empty_like(x), torch.empty_like(gain), torch.empty_like(gain))
+    wide_x, wide_dy, wide_dx = (torch.empty_like(x, dtype=torch.float32) for _ in range(3))
+
+    def launch():
+        gain.copy_(weight)
+        wide_x.copy_(x)
+        wide_dy.copy_(dy)
+        torch.ops.aten.native_layer_norm_backward.out(
+            wide_dy,
+            wide_x,
+            [x.shape[1]],
+            mean,
+            inv,
+            gain,
+            bias,
+            [True, True, True],
+            out0=wide_dx,
+            out1=outputs[1],
+            out2=outputs[2],
+        )
+        outputs[0].copy_(wide_dx)
+
+    return attach_device_call(
+        PreparedCall(
+            launch,
+            lambda: outputs,
+            device=device,
+            tolerance=(None, None, None),
+            owners=(x, dy, weight, mean, inv, gain, bias, outputs, wide_x, wide_dy, wide_dx),
+            metadata={"library": "ATen native_layer_norm_backward, FP32 computation and all BF16 conversions timed"},
+        )
+    )
 
 
 def _prepare_aten_row(name: str, cpu_mode: str, case, data, env):
@@ -303,7 +363,7 @@ def _prepare_aten_row(name: str, cpu_mode: str, case, data, env):
 
 def _prepare_flash_cpu_backward(case, data, env):
     import torch
-    from ..sides.attention_inputs import natural_lse
+    from ..workloads.attention import natural_lse
 
     if env.device not in ("cpu", "auto"):
         raise EnvironmentUnavailable("ATen CPU flash backward requires CPU input")
@@ -662,53 +722,39 @@ PROVIDER = ReferenceProvider(
             semantic_tiers=_tiers("corpus/triton/flash_attention_backward", "aten:sdpa"),
             category="library",
         ),
-        # Native libtorch/ATen CPU bindings on structured corpus workloads
+        # Native libtorch/ATen CPU & accelerator bindings on migrated domain workloads
+        ProviderClaim(
+            tag="corpus/mojo/qkv_projection",
+            implementation="aten:cpu",
+            device_kinds=("cpu",),
+            prepare=partial(_prepare_aten_native_corpus, "qkv_projection"),
+            description="Native ATen CPU operations on original inputs, including required preparation",
+        ),
+        ProviderClaim(
+            tag="corpus/mojo/layer_norm_backward",
+            implementation="aten:cpu",
+            device_kinds=("cpu",),
+            prepare=_prepare_layer_norm_backward_cpu,
+        ),
+        ProviderClaim(
+            tag="corpus/mojo/layer_norm_backward",
+            implementation="aten:accelerator",
+            device_kinds=("cuda", "mlu"),
+            prepare=_prepare_layer_norm_backward_device,
+        ),
         *(
             ProviderClaim(
-                tag="corpus/mojo/" + kernel,
-                implementation="aten:cpu",
-                device_kinds=("cpu",),
-                prepare=partial(_prepare_aten_native_corpus, operation),
-                description="Native ATen CPU operations on original inputs, including required preparation and final state",
+                tag=tag,
+                implementation="torch",
+                device_kinds=("cpu", "cuda", "mlu"),
+                prepare=partial(_prepare_aten_row, tag, "source"),
             )
-            for kernel, operation in _CORPUS_ATEN_NATIVE.items()
-        ),
-        # Side-workload ATen bindings
-        side_entry_claim(
-            "corpus/mojo/varlen_causal_conv1d",
-            "mojo",
-            "aten:cpu",
-            ("cpu",),
-            "intent_bench.sides.mojo_varlen_causal_conv1d_source:prepare_native",
-        ),
-        side_entry_claim(
-            "corpus/mojo/varlen_causal_conv1d",
-            "mojo",
-            "aten:grouped_conv",
-            ("cpu",),
-            "intent_bench.sides.mojo_varlen_causal_conv1d_source:prepare_grouped",
-            category="library",
-        ),
-        side_entry_claim(
-            "corpus/mojo/layer_norm_backward",
-            "mojo",
-            "aten:cpu",
-            ("cpu",),
-            "intent_bench.sides.mojo_layer_norm_backward_source:native_cpu",
-        ),
-        side_entry_claim(
-            "corpus/mojo/layer_norm_backward",
-            "mojo",
-            "aten:accelerator",
-            ("cuda", "mlu"),
-            "intent_bench.sides.mojo_layer_norm_backward_source:native_device",
-        ),
-        side_entry_claim(
-            "corpus/mojo/attention_backward",
-            "mojo",
-            "aten:cpu",
-            ("cpu",),
-            "intent_bench.sides.mojo_attention_backward_source:prepare_native",
+            for tag in (
+                "corpus/triton/flaggems_histogram",
+                "corpus/mojo/qkv_projection",
+                "corpus/mojo/rotary_embedding_equivalent_index",
+                "corpus/mojo/selective_state_scan",
+            )
         ),
     ),
 )

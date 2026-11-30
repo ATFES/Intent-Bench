@@ -116,33 +116,6 @@ def program_claim(
     )
 
 
-def side_entry_claim(
-    workload_name: str,
-    provider_target: str,
-    implementation: str,
-    device_kinds: tuple[str, ...],
-    entry: str,
-    *,
-    description: str = "",
-    semantic_tiers: Sequence[SemanticTier] = (),
-    category: str | None = None,
-) -> ProviderClaim:
-    def _prepare(case, payload, env):
-        from ..side_workload import prepare_side_entry
-
-        return prepare_side_entry(workload_name, provider_target, implementation, entry, case, payload, env)
-
-    return ProviderClaim(
-        tag=workload_name,
-        implementation=implementation,
-        device_kinds=device_kinds,
-        prepare=_prepare,
-        description=description,
-        semantic_tiers=tuple(semantic_tiers),
-        category=category,
-    )
-
-
 def prepare_pytorch_group7(name: str, impl: str, case, data, env):
     import numpy as np
     import torch

@@ -61,17 +61,12 @@ def registrations(name):
 
 def prepare(name, backend, case, values, env):
     device = resolve_backend_device(env, backend, is_v2_exit=True)
-    if name in CATALOG:
-        args = tuple(transfer_to_device(values.arguments, device))
-        call = bind(name, backend, args, env, device)
-        if device != "cpu":
-            result = call.result
-            call.result = lambda: transfer_to_host(result(), device)
-        return call
     args = author_arguments(values, device)
     if name == "moe_alignment":
-        from intent.examples.kernels.routing.moe_align import BLOCK_SIZE, EXPERT_BLOCKS
         import numpy as np
+
+        BLOCK_SIZE = 128
+        EXPERT_BLOCKS = 128
 
         if device == "cpu":
             blocks = np.full(EXPERT_BLOCKS, -1, dtype=np.int32)

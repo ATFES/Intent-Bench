@@ -1,5 +1,4 @@
 """The discovery surface shared by the terminal and Agent tools."""
-from .catalog import catalog
 
 
 def list_workloads():
