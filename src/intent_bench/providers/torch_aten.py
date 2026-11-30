@@ -198,7 +198,9 @@ def _prepare_elementwise_torch(name: str, case, inputs, env):
     def run():
         state["output"] = torch.softmax(t, dim=-1) if name == "softmax" else torch.relu(t)
 
-    return PreparedCall(run, lambda: state["output"], device=device, scopes=("prepared_call", "host_call"))
+    return attach_device_call(
+        PreparedCall(run, lambda: state["output"], device=device, scopes=("prepared_call", "host_call"))
+    )
 
 
 def _prepare_weighted_rms_torch(case, data, env):
@@ -215,7 +217,7 @@ def _prepare_weighted_rms_torch(case, data, env):
     def launch():
         state["out"] = F.rms_norm(x, (x.size(-1),), w, eps)
 
-    return PreparedCall(launch, lambda: state["out"], device=env.device)
+    return attach_device_call(PreparedCall(launch, lambda: state["out"], device=env.device))
 
 
 def _prepare_advanced_torch(name: str, case, args, env):
