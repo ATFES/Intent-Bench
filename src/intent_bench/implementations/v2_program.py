@@ -423,8 +423,9 @@ def _try_allocate_sentinel_outputs(kernel, args, device: str, guard: SentinelGua
 
 
 def bind(name, backend, args, env, device):
-    from intentdsl import examples
+    from ..intent_examples import load_intent_examples
 
+    examples = load_intent_examples(env)
     mutable = {
         "adamw": (1, 2, 3),
         "rope": (0, 1),

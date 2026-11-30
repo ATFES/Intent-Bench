@@ -96,10 +96,11 @@ def build(name="softmax"):
         from ..implementations.intent_v2 import registrations as v2_registrations
         from ..implementations.mlu_rows import register as mlu_rows
 
-        def _softmax_def(inp):
-            from intentdsl.examples import softmax, softmax_f32
+        def _softmax_def(inp, env=None):
+            from ..intent_examples import load_intent_examples
 
-            return softmax_f32 if inp[0].dtype == np.float32 else softmax
+            ex = load_intent_examples(env)
+            return ex.softmax_f32 if inp[0].dtype == np.float32 else ex.softmax
 
         impls.update(cpu_rows(name))
         impls.update(mlu_rows(name))

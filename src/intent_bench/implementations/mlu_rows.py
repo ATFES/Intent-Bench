@@ -94,13 +94,14 @@ def prepare(name, impl, case, inputs, env):
             torch.from_numpy(v).to(env.device) if isinstance(v, np.ndarray) else v
             for v in inputs
         )
-        from intentdsl.examples import rms_norm, softmax, softmax_f32
+        from ..intent_examples import load_intent_examples
         from .v2_program import bind_definition
 
+        examples = load_intent_examples(env)
         fn = (
-            (softmax if inputs[0].dtype == np.float16 else softmax_f32)
+            (examples.softmax if inputs[0].dtype == np.float16 else examples.softmax_f32)
             if name == "softmax"
-            else rms_norm
+            else examples.rms_norm
         )
         spec = env.options.get("compilerinfra", {})
         cfg = spec.get("configuration")

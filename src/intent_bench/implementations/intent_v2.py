@@ -35,11 +35,18 @@ def registrations(resolve_definition, *, workload_tag: str | None = None):
     """Register intent-v2:<exit> implementations dynamically for every declared product exit."""
 
     def _prepare_exit(backend, case, inputs, env):
-        defn = resolve_definition(inputs)
+        import inspect
+
+        defn = (
+            resolve_definition(inputs, env)
+            if len(inspect.signature(resolve_definition).parameters) >= 2
+            else resolve_definition(inputs)
+        )
         if workload_tag is not None:
-            from intentdsl import examples
+            from ..intent_examples import load_intent_examples
             from .v2_program import resolve_variant_symbol
 
+            examples = load_intent_examples(env)
             device = resolve_backend_device(env, backend, is_v2_exit=True)
             default_sym = getattr(defn, "name", None) or getattr(defn, "__name__", "")
             sym = resolve_variant_symbol(

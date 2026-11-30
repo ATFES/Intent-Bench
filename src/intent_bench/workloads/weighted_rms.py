@@ -70,10 +70,10 @@ def build(name):
     from ..implementations.intent_v2 import registrations as v2_registrations
     from ..implementations.mlu_rows import register as mlu_rows
 
-    def _rms_def(_inp):
-        from intentdsl.examples import rms_norm
+    def _rms_def(_inp, env=None):
+        from ..intent_examples import load_intent_examples
 
-        return rms_norm
+        return load_intent_examples(env).rms_norm
 
     impls.update(cpu_rows(name))
     impls.update(mlu_rows(name))
