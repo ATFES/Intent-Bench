@@ -41,6 +41,13 @@ SPECS = {
         oracle="intent_bench.workloads.reductions:_oracle",
         cases=lambda: [Case("4x32x8x2048x128-bf16", dict(batch=4, seq=2048))],
     ),
+    "rms_norm_backward": domain_spec(
+        family="backward",
+        tags=("pytorch:oracle", "inductor:oracle"),
+        default_baseline="torch",
+        oracle="intent_bench.workloads.reductions:_oracle",
+        cases=lambda: [Case("4096x4096-bf16", dict(rows=4096, cols=4096, eps=1e-6))],
+    ),
 }
 
 
@@ -92,6 +99,16 @@ def _inputs(name, case, seed):
             1e-6,
         )
 
+    if name == "rms_norm_backward":
+        r, c, eps = p["rows"], p["cols"], p["eps"]
+        return (
+            bf16_tensor(rng, (r, c), 1.0),
+            bf16_tensor(rng, (r, c), 1.0),
+            bf16_tensor(rng, (c,), 0.5) + 1.0,
+            1.0 / float(c),
+            float(eps),
+        )
+
     raise KeyError(name)
 
 
@@ -129,6 +146,19 @@ def _oracle(name, case, data):
             return torch.cat((y0, y1), dim=-1)
 
         return norm_rope(q, qw), norm_rope(k, kw)
+
+    if name == "rms_norm_backward":
+        x, dy, weight, inv_n, eps = data
+        xf = x.float()
+        dyf = dy.float()
+        wf = weight.float()
+        rstd = torch.rsqrt((xf * xf).sum(dim=-1, keepdim=True) * inv_n + eps)
+        normed = xf * rstd
+        wdy = dyf * wf
+        proj = (wdy * normed).sum(dim=-1, keepdim=True) * inv_n
+        dx = ((wdy - normed * proj) * rstd).to(torch.bfloat16)
+        dw = (dyf * normed).sum(dim=0)
+        return dx, dw
 
     raise KeyError(name)
 
