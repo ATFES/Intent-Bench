@@ -44,6 +44,8 @@ def main(argv=None):
     sb_sync.add_argument("--csv",type=Path,default=None,help="Scoreboard CSV (defaults to results/v0.6/v0.6-semantics.csv)")
     sb_sync.add_argument("--readme",type=Path,action="append",default=[],help="Target Markdown file(s) with SCOREBOARD markers")
     sb_sync.add_argument("--intent-root",type=Path,default=None,help="Sync all standard README and doc/ pages in an Intent checkout")
+    sb_sync.add_argument("--bench-root",type=Path,default=None,help="Sync Intent-Bench README.md and README.en.md (auto-detected when in Bench checkout)")
+    sb_sync.add_argument("--weft-root",type=Path,default=None,help="Optional triton-weft checkout root for --check legacy doc validation")
     sb_sync.add_argument("--md-link",default=None,help="Optional explicit scoreboard Markdown link override")
     sb_sync.add_argument("--csv-link",default=None,help="Optional explicit scoreboard CSV URL override")
     sb_sync.add_argument("--check",action="store_true",help="Fail with exit code 1 if any target file is out of sync")
@@ -127,28 +129,63 @@ def main(argv=None):
         print(output.resolve())
         return 0
     if args.command == "scoreboard":
+        from .doc_sync import (
+            check_legacy_doc_phrases,
+            default_bench_root,
+            default_weft_root,
+            sync_bench_readmes,
+        )
         from .scoreboard import (
             DEFAULT_CSV_URL,
             INTENT_SCOREBOARD_TARGETS,
             default_scoreboard_csv_path,
+            summarize_scoreboard_csv,
             sync_readme_scoreboard_blocks,
         )
         csv_path = args.csv or default_scoreboard_csv_path()
+        csv_link = args.csv_link or DEFAULT_CSV_URL
         targets = list(args.readme)
         if args.intent_root is not None:
             for rel in INTENT_SCOREBOARD_TARGETS:
                 cand = args.intent_root / rel
                 if cand.is_file() and cand not in targets:
                     targets.append(cand)
-        if not targets:
-            parser.error("scoreboard sync-readme requires --readme or --intent-root")
-        out = sync_readme_scoreboard_blocks(
-            csv_path,
-            targets,
-            md_link=args.md_link,
-            csv_link=args.csv_link or DEFAULT_CSV_URL,
-            check=args.check,
-        )
+        bench_root = args.bench_root
+        if bench_root is None and not args.readme:
+            bench_root = default_bench_root()
+        if not targets and bench_root is None:
+            parser.error("scoreboard sync-readme requires --readme, --intent-root, or --bench-root")
+        if targets:
+            out = sync_readme_scoreboard_blocks(
+                csv_path,
+                targets,
+                md_link=args.md_link,
+                csv_link=csv_link,
+                check=args.check,
+            )
+        else:
+            out = {
+                "summary": summarize_scoreboard_csv(csv_path),
+                "updated": [],
+                "drifted": [],
+                "ok": True,
+            }
+        if bench_root is not None:
+            bench_res = sync_bench_readmes(csv_path, bench_root, csv_link=csv_link, check=args.check)
+            out["updated"].extend(bench_res["updated"])
+            out["drifted"].extend(bench_res["drifted"])
+        if args.check:
+            weft_root = args.weft_root or default_weft_root(args.intent_root, bench_root)
+            legacy_violations = check_legacy_doc_phrases(
+                intent_root=args.intent_root,
+                bench_root=bench_root,
+                weft_root=weft_root,
+                extra_files=targets,
+            )
+            out["legacy_violations"] = legacy_violations
+            out["ok"] = not out["drifted"] and not legacy_violations
+        else:
+            out["ok"] = not out["drifted"]
         print(json.dumps(out,indent=2,ensure_ascii=False))
         return 0 if out["ok"] else 1
     from .environments import load_environment

@@ -1,6 +1,6 @@
 # IntentDSL Bench
 
-0.3.0 版在三轮完整调用的离散度之外按同设备最强成熟参照判断快慢。IntentDSL 2.1.0 里程碑有 341 项有效同设备对照，189 快、131 平、21 慢（另有 19 项无同精度同设备对照）。[计分板](https://github.com/Tianchen-ai/Intent/blob/main/doc/scoreboard.md)
+<!-- SCOREBOARD-INLINE:START -->当前五出口同语义计分板覆盖 **367** 个完整调用（**348** 项同机同语义配对：**197 快、131 平、20 慢**，另有 **19** 项无同语义设备参照，主对照取同设备最快成熟实现）。[逐项计时与设备](https://github.com/Tianchen-ai/Intent/blob/main/doc/scoreboard.md)<!-- SCOREBOARD-INLINE:END -->
 
 独立的算子正确性检查与性能比较工具。[English](README.en.md) · [第三方来源](THIRD_PARTY.md)
 
@@ -118,9 +118,12 @@ ${XDG_STATE_HOME:-~/.local/state}/intent-bench/
   runs/<YYYYMMDD-HHMMSS-env-workload-id>/
   latest -> runs/<最新运行目录>
   experiments/<experiment>/<run>/
-  cache/<environment>/
   build/
   work/
+
+${XDG_CACHE_HOME:-~/.cache}/intent-bench/
+  <environment>/
+  native/
 ```
 
 每次默认运行写入独立的 `runs/<id>/` 目录，并通过原子替换将 `latest` 软链接指向最新一次运行，保留全部历史运行记录而不覆盖删除旧结果。编译产物与共享缓存独立保留；worker 临时目录由执行服务回收。

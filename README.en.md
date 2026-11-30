@@ -1,6 +1,6 @@
 # IntentDSL Bench
 
-Bench 0.3.0 compares complete-call dispersion against the strongest same-device mature reference. For IntentDSL 2.1.0, across 341 matched same-device comparisons, 189 were faster, 131 tied and 21 were slower (plus 19 rows without a same-precision same-device baseline). [Scoreboard](https://github.com/Tianchen-ai/Intent/blob/main/doc/scoreboard.en.md)
+<!-- SCOREBOARD-INLINE:START -->The five-exit same-semantics scoreboard covers **367** full calls (**348** matched on the same device: **197 faster, 131 tied, 20 slower**, plus **19** without a same-semantics device reference, benchmarked against the fastest mature same-device implementation). [Measurements and hardware](https://github.com/Tianchen-ai/Intent/blob/main/doc/scoreboard.en.md)<!-- SCOREBOARD-INLINE:END -->
 
 Independent operator correctness and performance comparisons. [中文](README.md) · [Attribution](THIRD_PARTY.md)
 
@@ -100,9 +100,12 @@ ${XDG_STATE_HOME:-~/.local/state}/intent-bench/
   runs/<YYYYMMDD-HHMMSS-env-workload-id>/
   latest -> runs/<newest-run-id>
   experiments/<experiment>/<run>/
-  cache/<environment>/
   build/
   work/
+
+${XDG_CACHE_HOME:-~/.cache}/intent-bench/
+  <environment>/
+  native/
 ```
 
 Each default invocation writes to a fresh `runs/<id>/` directory and atomically updates the `latest` symlink without deleting previous runs. Shared compile caches remain separate, and temporary worker staging is cleaned up after completion.

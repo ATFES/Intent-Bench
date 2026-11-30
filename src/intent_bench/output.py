@@ -1,4 +1,4 @@
-"""One configured output root for runs, latest symlink, workers and compiler caches."""
+"""Configured output root for runs, latest symlink and workers, plus XDG compile caches."""
 from contextlib import contextmanager
 from datetime import datetime
 import fcntl
@@ -14,6 +14,23 @@ def default_output_root() -> Path:
     state_home = os.environ.get("XDG_STATE_HOME", "").strip()
     base = Path(state_home).expanduser() if state_home else (Path.home() / ".local" / "state")
     return base / "intent-bench"
+
+
+def default_cache_root() -> Path:
+    cache_home = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(cache_home).expanduser() if cache_home else (Path.home() / ".cache")
+    return base / "intent-bench"
+
+
+def cache_root(explicit=None) -> Path:
+    selected = explicit or os.environ.get("INTENT_BENCH_CACHE_ROOT")
+    if selected is None:
+        config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "intent-bench/config.json"
+        if config.is_file():
+            selected = json.loads(config.read_text()).get("cache_root")
+    if not selected:
+        selected = default_cache_root()
+    return Path(selected).expanduser().absolute()
 
 
 def output_root(explicit=None):
@@ -164,7 +181,7 @@ def run_output(environment, workload, explicit=None, *, execution=True):
                 if explicit is None:
                     update_latest_symlink(root, directory)
             return
-        cache = root/"cache"/component(environment.name)
+        cache = cache_root() / component(environment.name)
         if environment.options.get("fresh_compile_cache"):
             import tempfile
             cache.mkdir(parents=True, exist_ok=True)
