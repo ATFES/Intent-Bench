@@ -103,6 +103,7 @@ class PreparedCall:
     compiler_observations: Callable[[], Sequence[Any]] | None = None
     sentinel_guard: Any = None
     permissions: Any = None
+    provenance: Any = None
 
     def __post_init__(self):
         self.scopes = tuple("operator" if scope == "prepared_call" else scope for scope in self.scopes)

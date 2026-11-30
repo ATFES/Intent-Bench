@@ -49,8 +49,10 @@ def toolchain_env_variables(environment) -> dict[str, str]:
         variables["NEUWARE_HOME"] = str(neuware)
     for option, names in (
         ("weft_compiler", ("INTENT_WEFT_COMPILER", "WEFT_COMPILER")),
+        ("weft_source", ("WEFT_SOURCE_DIR",)),
         ("triton_ptxas", ("TRITON_PTXAS_PATH",)),
         ("triton_ptxas_blackwell", ("TRITON_PTXAS_BLACKWELL_PATH",)),
+        ("nvcc", ("CUDACXX",)),
         ("cncc", ("INTENT_BANGC_CNCC",)),
     ):
         if option in opts:

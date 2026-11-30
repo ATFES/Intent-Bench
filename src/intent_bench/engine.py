@@ -10,9 +10,11 @@ from typing import Any, Sequence
 
 import numpy as np
 from compilerinfra_bench import (
+    collect_device_provenance,
     compare_latency,
     device_window,
     evaluate_outputs,
+    evaluate_provenance,
     execute_timed_stages,
     find_device_adapter,
     fp64_execution,
@@ -30,6 +32,66 @@ from .trees import clone
 
 def _lock_dir(env: Environment | None = None):
     return output_root(env.output_root if env is not None else None) / "work" / "locks"
+
+
+def _loaded_sdk_provenance() -> dict[str, Any] | None:
+    try:
+        from compilerinfra import sdk_provenance
+
+        return sdk_provenance()
+    except Exception:
+        return None
+
+
+def _expected_provenance(env: Environment) -> dict[str, Any] | None:
+    exp: dict[str, Any] = {}
+    ci_opts = env.options.get("compilerinfra")
+    if isinstance(ci_opts, dict) and isinstance(ci_opts.get("expected_provenance"), dict):
+        exp.update(ci_opts["expected_provenance"])
+    if isinstance(env.options.get("expected_provenance"), dict):
+        exp.update(env.options["expected_provenance"])
+    return exp or None
+
+
+def apply_provenance_verdict(row: Result) -> None:
+    prov = row.metadata.get("provenance")
+    if not isinstance(prov, dict) or prov.get("passed", True):
+        return
+    mismatches = prov.get("mismatches") or []
+    row.metadata["provenance_mismatch"] = mismatches
+    summary = str(prov.get("summary") or "provenance_mismatch")
+    if row.status in {"passed", "unchecked"}:
+        row.status = "provenance_mismatch"
+        row.error = summary
+    elif row.error:
+        if summary not in row.error:
+            row.error = f"[{summary}] {row.error}"
+    else:
+        row.error = summary
+
+
+def _record_provenance(row: Result, call: Any, env: Environment, *, error: BaseException | None = None) -> None:
+    call_prov = None
+    if call is not None and getattr(call, "provenance", None) is not None:
+        raw = call.provenance
+        call_prov = raw() if callable(raw) else raw
+    elif error is not None and getattr(error, "provenance", None) is not None:
+        raw = error.provenance
+        call_prov = raw() if callable(raw) else raw
+    target_device = row.device or (call.device if call is not None else "") or env.device
+    dev_prov = {}
+    try:
+        dev_prov = collect_device_provenance(target_device)
+    except Exception:
+        dev_prov = {}
+    report = evaluate_provenance(
+        call_prov,
+        sdk_provenance=_loaded_sdk_provenance(),
+        device_provenance=dev_prov,
+        expected=_expected_provenance(env),
+    )
+    row.metadata["provenance"] = report.to_dict()
+    apply_provenance_verdict(row)
 
 
 def execute_dual_oracle(
@@ -405,6 +467,7 @@ def _benchmark_impl(
                         "unchecked": "unchecked",
                         "reference_failed": "reference_failed",
                     }[row.correctness]
+                    _record_provenance(row, call, env)
                     if call.tuning_report is not None:
                         selection = call.tuning_report()
                         row.metadata["selection"] = selection
@@ -447,6 +510,10 @@ def _benchmark_impl(
                     )
                 row.error = f"{type(error).__name__}: {error}"
                 row.traceback = traceback.format_exc()
+                try:
+                    _record_provenance(row, call, env, error=error)
+                except Exception:
+                    pass
                 observation = getattr(error, "observation", None)
                 if observation is not None:
                     row.metadata["compiler_observation"] = asdict(observation)

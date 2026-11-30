@@ -192,3 +192,125 @@ def test_oracle_capture_transfers_numerical_permissions(tmp_path):
     assert without_perms[0]["numerical_verdict"]["next_action"].startswith("bug_candidate:")
     assert validated[0]["numerical_verdict"]["next_action"].startswith("numerical_permission:")
     assert validated[0]["numerical_verdict"]["permissions"]["allow_subnormal_ftz"] is True
+
+
+def test_provenance_records_cimeas1_and_rejects_commit_or_stale_mismatch():
+    import hashlib
+    from compilerinfra.measured import artifact_provenance
+    from intent_bench.results import table
+    from intent_bench.service import RunOutcome
+
+    payload = b'{"version":2}'
+    header = {
+        "compilation_id": "comp-1",
+        "compiler_candidate": "cand-1",
+        "artifact_sha256": hashlib.sha256(payload).hexdigest(),
+        "decisions": [],
+        "numerical_permissions": {"fastmath": "none"},
+        "root_sha256": "0" * 64,
+        "exit": "mock_exit",
+        "configuration": {},
+        "fingerprint": {".": {"revision": "111111111111", "changes": "aa" * 32}},
+        "provenance": {
+            "fingerprint": {".": {"revision": "111111111111", "changes": "aa" * 32}},
+            "product": {"name": "mock_product", "version": "2.1.0"},
+            "compilerinfra": {"version": "0.6.0"},
+        },
+    }
+    header_bytes = json.dumps(header).encode("utf-8")
+    cimeas_pkg = b"CIMEAS1\n" + str(len(header_bytes)).encode("ascii") + b"\n" + header_bytes + payload
+
+    def make_prepare(prov_override=None):
+        def prepare(case, args, env):
+            base = artifact_provenance(cimeas_pkg)
+            if prov_override:
+                for k, v in prov_override.items():
+                    base[k] = {**base.get(k, {}), **v} if isinstance(v, dict) else v
+            return PreparedCall(
+                lambda: None,
+                lambda: args[0] + 1,
+                scopes=("operator", "host_call"),
+                provenance=lambda: base,
+            )
+
+        return prepare
+
+    bench_ok = Workload(
+        "prov_ok",
+        [Case("one")],
+        lambda c, s: (np.ones(4, dtype=np.float32),),
+        {
+            "base": callable_implementation("base", lambda x: x + 1),
+            "cand": Implementation("cand", make_prepare({"downstream_toolchains": {"mock_cc": {"version": "1.2.3"}}})),
+        },
+        oracle=lambda c, a: a[0] + 1,
+    )
+    rows_ok = benchmark(bench_ok, baseline="base", measurement=Measurement(scope="host_call", samples=2, warmup=0))
+    cand_ok = rows_ok[1]
+    assert cand_ok.status == "passed" and cand_ok.speedup > 0
+    prov = cand_ok.metadata["provenance"]
+    assert prov["passed"] is True
+    assert prov["artifact"]["source"] == "CIMEAS1"
+    assert prov["components"]["product"]["revision"] == "111111111111"
+    assert prov["components"]["mock_cc"]["version"] == "1.2.3"
+
+    bench_bad = Workload(
+        "prov_bad",
+        [Case("one")],
+        lambda c, s: (np.ones(4, dtype=np.float32),),
+        {
+            "base": callable_implementation("base", lambda x: x + 1),
+            "cand": Implementation(
+                "cand",
+                make_prepare(
+                    {
+                        "product": {"source_revision": "222222222222"},
+                        "downstream_toolchains": {
+                            "mock_launcher": {
+                                "version": "0.2.0",
+                                "mtime_ns": 1_700_000_000_000_000_000,
+                                "source_mtime_ns": 1_700_100_000_000_000_000,
+                            }
+                        },
+                    }
+                ),
+            ),
+        },
+        oracle=lambda c, a: a[0] + 1,
+    )
+    rows_bad = benchmark(bench_bad, baseline="base", measurement=Measurement(scope="host_call", samples=2, warmup=0))
+    cand_bad = rows_bad[1]
+    assert cand_bad.correctness == "passed"
+    assert cand_bad.status == "provenance_mismatch"
+    assert cand_bad.speedup is None
+    assert "revision_mismatch" in cand_bad.error or "111111111111" in cand_bad.error
+    assert "older than source" in cand_bad.error
+    assert RunOutcome(rows_bad, bench_bad).exit_code == 1
+    rendered = table(rows_bad)
+    assert "provenance_mismatch" in rendered
+
+    def failing_prepare(case, args, env):
+        err = RuntimeError("downstream dialect op mismatch")
+        err.stage = "compile"
+        err.provenance = {
+            "downstream_toolchains": {
+                "mock_launcher": {
+                    "version": "0.2.0",
+                    "mtime_ns": 1_700_000_000_000_000_000,
+                    "source_mtime_ns": 1_700_100_000_000_000_000,
+                }
+            }
+        }
+        raise err
+
+    bench_fail = Workload(
+        "prov_compile_fail",
+        [Case("one")],
+        lambda c, s: (np.ones(4, dtype=np.float32),),
+        {"cand": Implementation("cand", failing_prepare)},
+        oracle=lambda c, a: a[0] + 1,
+    )
+    row_fail, = benchmark(bench_fail, measurement=Measurement(enabled=False))
+    assert row_fail.status == "compilation_failed"
+    assert row_fail.error.startswith("[provenance_mismatch:")
+    assert "mock_launcher" in row_fail.error

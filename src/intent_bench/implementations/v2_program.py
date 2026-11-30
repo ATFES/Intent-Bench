@@ -1,11 +1,14 @@
 """Bind the installed V2 kernel to the existing author's exact input buffers."""
 from functools import partial
+from pathlib import Path
 import re
 
 from compilerinfra_bench import (
     SentinelGuard,
     attach_device_call,
+    file_provenance,
     find_device_adapter,
+    git_checkout_provenance,
     seed_sentinel,
     transfer_to_device,
     transfer_to_host,
@@ -282,6 +285,97 @@ def extract_v2_permissions(kernel, call, args, backend: str) -> dict:
     return result
 
 
+def _kernel_compiler_and_target(kernel):
+    if hasattr(kernel, "compiler"):
+        return kernel.compiler, getattr(kernel, "target", None)
+    members = getattr(kernel, "kernels", None)
+    if isinstance(members, dict) and members:
+        first = next(iter(members.values()))
+        return getattr(first, "compiler", None), getattr(first, "target", None)
+    return None, None
+
+
+def _attach_product_checkout_expectation(prod: dict, env) -> None:
+    import intentdsl
+
+    if env is not None and env.intent_root is not None:
+        src = git_checkout_provenance(env.intent_root)
+        if src.get("revision"):
+            prod["source_path"] = src["path"]
+            prod["source_revision"] = src["revision"]
+        return
+    pkg_init = Path(intentdsl.__file__).resolve()
+    # Editable / source checkout layout: <repo>/frontend/python/intentdsl/__init__.py
+    if len(pkg_init.parents) >= 4:
+        candidate = pkg_init.parents[3]
+        if (candidate / "product.json").is_file() and (candidate / ".git").exists():
+            src = git_checkout_provenance(candidate)
+            if src.get("revision"):
+                prod["source_path"] = src["path"]
+                prod["source_revision"] = src["revision"]
+
+
+def extract_v2_provenance(
+    kernel,
+    call,
+    env,
+    backend: str,
+    *,
+    artifact_file: str | Path | None = None,
+) -> dict:
+    """Extract V2 build and toolchain provenance, preferring artifact headers (`CIMEAS1` / receipt)."""
+    from compilerinfra.measured import artifact_provenance
+    import intentdsl
+
+    out: dict = {}
+    receipt = getattr(call, "receipt", None) if call is not None else None
+    if receipt is None and call is not None:
+        receipt = getattr(getattr(call, "artifact", None), "receipt", None)
+    if artifact_file:
+        out = artifact_provenance(Path(artifact_file).read_bytes())
+        if isinstance(receipt, dict):
+            if isinstance(receipt.get("library"), dict):
+                out.setdefault("product", {}).update(receipt["library"])
+            if isinstance(receipt.get("downstream_toolchains"), dict):
+                out.setdefault("downstream_toolchains", {}).update(receipt["downstream_toolchains"])
+    elif isinstance(receipt, dict):
+        out = artifact_provenance(receipt)
+
+    compiler, target = _kernel_compiler_and_target(kernel)
+    prod = dict(out.get("product") or {})
+    if compiler is not None:
+        if not prod.get("revision") or not prod.get("name"):
+            desc = compiler.describe()
+            pinfo = desc.get("product") or {}
+            prod.setdefault("name", pinfo.get("name", "intentdsl"))
+            prod.setdefault("version", pinfo.get("version", getattr(intentdsl, "__version__", "")))
+            fp = (desc.get("fingerprint") or {}).get(".") or {}
+            if fp.get("revision"):
+                prod.setdefault("revision", fp["revision"])
+            if fp.get("changes"):
+                prod.setdefault("changes", fp["changes"])
+            prod.setdefault("source", "manifest")
+            if "compilerinfra" not in out and isinstance(desc.get("compilerinfra_provenance"), dict):
+                out["compilerinfra"] = {**desc["compilerinfra_provenance"], "source": "manifest"}
+        if "sha256" not in prod:
+            prod.update(file_provenance(compiler.library.path))
+    prod.setdefault("name", "intentdsl")
+    prod.setdefault("python_version", getattr(intentdsl, "__version__", ""))
+    prod.setdefault("python_path", str(Path(intentdsl.__file__).resolve()))
+    _attach_product_checkout_expectation(prod, env)
+    out["product"] = prod
+
+    if "downstream_toolchains" not in out and target is not None:
+        tc_fn = getattr(target, "toolchain_provenance", None)
+        if callable(tc_fn):
+            try:
+                out["downstream_toolchains"] = tc_fn()
+            except Exception as exc:
+                out["downstream_toolchains"] = {backend: {"available": False, "error": str(exc)}}
+    out.setdefault("artifact", {"source": "none", "exit": backend})
+    return out
+
+
 def _try_allocate_sentinel_outputs(kernel, args, device: str, guard: SentinelGuard):
     if not hasattr(kernel, "args"):
         return None
@@ -392,6 +486,12 @@ def bind_definition(
                 exc.stage = "compile"
             except Exception:
                 pass
+        try:
+            exc.provenance = extract_v2_provenance(
+                kernel, None, env, backend, artifact_file=options.get("artifact_file")
+            )
+        except Exception:
+            pass
         raise
     if "row_id" in options:
         call = call.bind_row(options["row_id"])
@@ -441,5 +541,8 @@ def bind_definition(
         metadata=metadata,
         sentinel_guard=guard,
         permissions=lambda: extract_v2_permissions(kernel, call, args, backend),
+        provenance=lambda: extract_v2_provenance(
+            kernel, call, env, backend, artifact_file=options.get("artifact_file")
+        ),
     )
     return attach_device_call(prepared, native_source=call, reset=reset if original else None)
