@@ -270,7 +270,7 @@ def test_provenance_records_lightweight_versions():
 
 def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
     import fcntl
-    from compilerinfra_bench import device_window, evaluate_round_dispersion
+    from compilerinfra_bench import device_lock_path, device_window, evaluate_round_dispersion
     from intent_bench.results import table
     from intent_bench.service import RunOutcome
 
@@ -345,12 +345,15 @@ def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
     assert drift["warn"] is True
     assert drift["rel_drift"] > 1.0
 
-    # 4. Shared lock (`x86.lock`) is created/acquired and re-entrant when already held by outer flock.
-    expected_shared = shared_locks / cpu_adapter.shared_lock_names("cpu")[0]
-    assert expected_shared.is_file()
-    with expected_shared.open("a") as outer_fd:
+    # 4. Canonical device lock (`compilerinfra-<device>.lock`) unifies CPU locks and is re-entrant under outer flock.
+    expected_cpu_lock = device_lock_path("cpu")
+    assert expected_cpu_lock == shared_locks / "compilerinfra-cpu.lock"
+    assert expected_cpu_lock.is_file()
+    assert device_lock_path("cuda") == device_lock_path("cuda:0") == shared_locks / "compilerinfra-cuda-0.lock"
+    assert device_lock_path("mlu") == device_lock_path("mlu:0") == shared_locks / "compilerinfra-mlu-0.lock"
+    with expected_cpu_lock.open("r") as outer_fd:
         fcntl.flock(outer_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with device_window("cpu", lock_dir=tmp_path / "inner_locks"):
+        with device_window("cpu"):
             pass
 
 

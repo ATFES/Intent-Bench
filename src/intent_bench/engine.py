@@ -26,12 +26,7 @@ from compilerinfra_bench import (
 )
 
 from .model import Case, DeviceBusy, Environment, Implementation, Measurement, Result, Workload
-from .output import output_root
 from .trees import clone
-
-
-def _lock_dir(env: Environment | None = None):
-    return output_root(env.output_root if env is not None else None) / "work" / "locks"
 
 
 def _loaded_sdk_provenance() -> dict[str, Any] | None:
@@ -80,9 +75,7 @@ def execute_dual_oracle(
                 reference_call.compile()
             with device_window(
                 reference_call.device,
-                lock_dir=_lock_dir(env),
                 busy_error=DeviceBusy,
-                acquire_shared_locks=False,
             ):
                 reset_call(reference_call)
                 reference_call.launch()
@@ -105,9 +98,7 @@ def execute_dual_oracle(
                     fp64_call.compile()
                 with device_window(
                     fp64_call.device,
-                    lock_dir=_lock_dir(target_env),
                     busy_error=DeviceBusy,
-                    acquire_shared_locks=False,
                 ):
                     reset_call(fp64_call)
                     fp64_call.launch()
@@ -351,7 +342,6 @@ def _benchmark_impl(
                 with execute_timed_stages(
                     call,
                     settings,
-                    lock_dir=_lock_dir(env),
                     busy_error=DeviceBusy,
                     on_stage=_on_stage,
                 ) as (timed_stages, samples, method_name):
