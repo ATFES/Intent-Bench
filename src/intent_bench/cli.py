@@ -38,13 +38,15 @@ def main(argv=None):
     report = commands.add_parser("report")
     report.add_argument("run")
     report.add_argument("--output",type=Path)
-    sb_cmd = commands.add_parser("scoreboard",help="Maintain scoreboard summaries and README sync blocks")
+    sb_cmd = commands.add_parser("scoreboard",help="Maintain scoreboard summaries across README and site pages")
     sb_sub = sb_cmd.add_subparsers(dest="scoreboard_action",required=True)
-    sb_sync = sb_sub.add_parser("sync-readme",help="Refresh marked scoreboard summary blocks in README files from CSV")
-    sb_sync.add_argument("--csv",type=Path,required=True)
-    sb_sync.add_argument("--readme",type=Path,action="append",required=True)
-    sb_sync.add_argument("--md-link",default="doc/plan/v0.6-semantics.md")
-    sb_sync.add_argument("--csv-link",default="doc/plan/v0.6-semantics.csv")
+    sb_sync = sb_sub.add_parser("sync-readme",help="Refresh or check marked scoreboard summary blocks from CSV")
+    sb_sync.add_argument("--csv",type=Path,default=None,help="Scoreboard CSV (defaults to results/v0.6/v0.6-semantics.csv)")
+    sb_sync.add_argument("--readme",type=Path,action="append",default=[],help="Target Markdown file(s) with SCOREBOARD markers")
+    sb_sync.add_argument("--intent-root",type=Path,default=None,help="Sync all standard README and doc/ pages in an Intent checkout")
+    sb_sync.add_argument("--md-link",default=None,help="Optional explicit scoreboard Markdown link override")
+    sb_sync.add_argument("--csv-link",default=None,help="Optional explicit scoreboard CSV URL override")
+    sb_sync.add_argument("--check",action="store_true",help="Fail with exit code 1 if any target file is out of sync")
     experiment = commands.add_parser("experiment",help="Explicit paper and Agent protocols")
     experiment.add_argument("protocol",choices=("agent","paper"))
     run = commands.add_parser("run")
@@ -125,10 +127,30 @@ def main(argv=None):
         print(output.resolve())
         return 0
     if args.command == "scoreboard":
-        from .scoreboard import sync_readme_scoreboard_blocks
-        out = sync_readme_scoreboard_blocks(args.csv,args.readme,md_link=args.md_link,csv_link=args.csv_link)
+        from .scoreboard import (
+            DEFAULT_CSV_URL,
+            INTENT_SCOREBOARD_TARGETS,
+            default_scoreboard_csv_path,
+            sync_readme_scoreboard_blocks,
+        )
+        csv_path = args.csv or default_scoreboard_csv_path()
+        targets = list(args.readme)
+        if args.intent_root is not None:
+            for rel in INTENT_SCOREBOARD_TARGETS:
+                cand = args.intent_root / rel
+                if cand.is_file() and cand not in targets:
+                    targets.append(cand)
+        if not targets:
+            parser.error("scoreboard sync-readme requires --readme or --intent-root")
+        out = sync_readme_scoreboard_blocks(
+            csv_path,
+            targets,
+            md_link=args.md_link,
+            csv_link=args.csv_link or DEFAULT_CSV_URL,
+            check=args.check,
+        )
         print(json.dumps(out,indent=2,ensure_ascii=False))
-        return 0
+        return 0 if out["ok"] else 1
     from .environments import load_environment
     env = load_environment(args.env,device=args.device,threads=args.threads,compiler=args.compiler,
                            intent_root=args.intent_root,output_root=args.output_root,

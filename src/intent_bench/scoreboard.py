@@ -209,6 +209,22 @@ def evaluate_scoreboard_row(
 
 SCOREBOARD_README_START = "<!-- SCOREBOARD-SUMMARY:START -->"
 SCOREBOARD_README_END = "<!-- SCOREBOARD-SUMMARY:END -->"
+SCOREBOARD_INLINE_START = "<!-- SCOREBOARD-INLINE:START -->"
+SCOREBOARD_INLINE_END = "<!-- SCOREBOARD-INLINE:END -->"
+
+DEFAULT_CSV_URL = "https://github.com/Tianchen-ai/Intent-Bench/blob/main/results/v0.6/v0.6-semantics.csv"
+DEFAULT_UNPAIRED_CSV_URL = "https://github.com/Tianchen-ai/Intent-Bench/blob/main/results/v0.6/v0.6-unpaired.csv"
+
+INTENT_SCOREBOARD_TARGETS: tuple[str, ...] = (
+    "README.md",
+    "README.zh-CN.md",
+    "doc/index.md",
+    "doc/index.en.md",
+    "doc/scoreboard.md",
+    "doc/scoreboard.en.md",
+    "doc/manual.zh.md",
+    "doc/manual.en.md",
+)
 
 _EXIT_DISPLAY_META: tuple[tuple[str, str, str], ...] = (
     ("triton", "Triton", "RTX 5090 D"),
@@ -217,6 +233,11 @@ _EXIT_DISPLAY_META: tuple[tuple[str, str, str], ...] = (
     ("mojo", "Mojo", "Xeon 8470Q"),
     ("weft", "Weft", "Xeon 8470Q"),
 )
+
+
+def default_scoreboard_csv_path() -> Path:
+    """Return the authoritative v0.6 scoreboard CSV path in an Intent-Bench checkout."""
+    return Path(__file__).resolve().parents[2] / "results" / "v0.6" / "v0.6-semantics.csv"
 
 
 def summarize_scoreboard_csv(csv_path: Path | str) -> dict[str, Any]:
@@ -243,14 +264,65 @@ def summarize_scoreboard_csv(csv_path: Path | str) -> dict[str, Any]:
     }
 
 
+def _infer_target_lang(path: Path, text: str) -> str:
+    if path.name.endswith(".en.md"):
+        return "en"
+    if path.name.endswith((".zh-CN.md", ".zh.md")):
+        return "zh"
+    head = text[:400]
+    if "当前五出口同语义计分板" in text or any("\u4e00" <= ch <= "\u9fff" for ch in head):
+        return "zh"
+    return "en"
+
+
+def _resolve_target_md_link(path: Path, lang: str, explicit_md_link: str | None) -> tuple[str, bool]:
+    if explicit_md_link is not None:
+        return explicit_md_link, False
+    if path.name.startswith("scoreboard."):
+        return "", True
+    parts = path.parts
+    if "doc" in parts:
+        idx = len(parts) - 1 - parts[::-1].index("doc")
+        depth = len(parts) - 1 - idx - 1
+        prefix = "../" * max(0, depth)
+        return f"{prefix}scoreboard.md", False
+    return ("doc/scoreboard.md" if lang == "zh" else "doc/scoreboard.en.md"), False
+
+
+def render_inline_scoreboard_summary(
+    summary: Mapping[str, Any],
+    *,
+    lang: str = "en",
+    md_link: str = "scoreboard.md",
+) -> str:
+    """Render a compact one-sentence scoreboard summary for manual sections."""
+    totals = summary["totals"]
+    total_calls = summary["total_calls"]
+    paired = summary["paired_calls"]
+    fast, tied, slow, unp = totals["快"], totals["平"], totals["慢"], totals["无有效对照"]
+    if lang == "zh":
+        return (
+            f"当前五出口同语义计分板覆盖 **{total_calls}** 个完整调用（**{paired}** 项同机同语义配对："
+            f"**{fast} 快、{tied} 平、{slow} 慢**，另有 **{unp}** 项无同语义设备参照，主对照取同设备最快成熟实现）。"
+            f"[逐项计时与设备]({md_link})"
+        )
+    return (
+        f"The five-exit same-semantics scoreboard covers **{total_calls}** full calls (**{paired}** matched on the same device: "
+        f"**{fast} faster, {tied} tied, {slow} slower**, plus **{unp}** without a same-semantics device reference, "
+        f"benchmarked against the fastest mature same-device implementation). [Measurements and hardware]({md_link})"
+    )
+
+
 def render_readme_scoreboard_summary(
     summary: Mapping[str, Any],
     *,
     lang: str = "en",
-    md_link: str = "doc/plan/v0.6-semantics.md",
-    csv_link: str = "doc/plan/v0.6-semantics.csv",
+    md_link: str = "doc/scoreboard.md",
+    csv_link: str = DEFAULT_CSV_URL,
+    unpaired_csv_link: str = DEFAULT_UNPAIRED_CSV_URL,
+    self_page: bool = False,
 ) -> str:
-    """Render the marked README scoreboard summary paragraph and per-exit table."""
+    """Render the marked scoreboard summary paragraph and per-exit table for READMEs and site pages."""
     totals = summary["totals"]
     by_exit = summary["by_exit"]
     total_calls = summary["total_calls"]
@@ -264,13 +336,25 @@ def render_readme_scoreboard_summary(
             ordered_exits.append((ex, ex, "—"))
 
     if lang == "zh":
+        lead = (
+            f"在 RTX 5090 D、Xeon 8470Q 与 MLU370 上，本计分板（[逐行 CSV]({csv_link}) · [无对照核查明细]({unpaired_csv_link})）覆盖 "
+            if self_page
+            else f"在 RTX 5090 D、Xeon 8470Q 与 MLU370 上，[同语义计分板]({md_link})（[逐行 CSV]({csv_link})）覆盖 "
+        )
+        tail = (
+            "主对照统一取同设备上最快的成熟实现（包括 Inductor、库 kernel 与 eager），且候选与编译输出均须通过数值判据。"
+            if self_page
+            else (
+                "主对照统一取同设备上最快的成熟实现（包括 Inductor、库 kernel 与 eager），且候选与编译输出均须通过数值判据；"
+                f"逐项对比与回退说明见[计分板详情]({md_link})。"
+            )
+        )
         para = (
-            f"在 RTX 5090 D、Xeon 8470Q 与 MLU370 上，[同语义计分板]({md_link})（[逐行 CSV]({csv_link})）覆盖 "
-            f"**{total_calls} 项完整调用**，其中 **{paired} 项**具有同设备、同数值口径参照："
+            lead
+            + f"**{total_calls} 项完整调用**，其中 **{paired} 项**具有同设备、同数值口径参照："
             f"**{fast} 快、{tied} 平、{slow} 慢**（按三轮交错测量的四分位离散度判定；另有 **{unp} 项**位于 MLU370，"
             "因 CNNL / `torch_mlu` 缺少 BF16、FP8、INT32 输出或设备端线性代数原语而无同语义设备对照）。"
-            "主对照统一取同设备上最快的成熟实现（包括 Inductor、库 kernel 与 eager），且候选与编译输出均须通过数值判据；"
-            f"逐项对比与回退说明见 [v0.6-semantics.md]({md_link})。"
+            + tail
         )
         lines = [
             para,
@@ -279,14 +363,28 @@ def render_readme_scoreboard_summary(
             "|---|---|---:|---:|---:|---:|",
         ]
     else:
+        lead = (
+            f"Across RTX 5090 D, Xeon 8470Q, and MLU370, this same-semantics scoreboard "
+            f"([per-row CSV]({csv_link}) · [unpaired audit CSV]({unpaired_csv_link})) evaluates "
+            if self_page
+            else f"Across RTX 5090 D, Xeon 8470Q, and MLU370, the [same-semantics scoreboard]({md_link}) ([per-row CSV]({csv_link})) evaluates "
+        )
+        tail = (
+            "Each row's primary baseline is the fastest mature implementation available on the same device—including Inductor (`torch.compile`), "
+            "library kernels, and eager execution—with every candidate required to pass the numerical criteria."
+            if self_page
+            else (
+                "Each row's primary baseline is the fastest mature implementation available on the same device—including Inductor (`torch.compile`), "
+                f"library kernels, and eager execution—with every candidate required to pass the numerical criteria; see the [scoreboard details]({md_link})."
+            )
+        )
         para = (
-            f"Across RTX 5090 D, Xeon 8470Q, and MLU370, the [same-semantics scoreboard]({md_link}) "
-            f"([per-row CSV]({csv_link})) evaluates **{total_calls} complete calls**, of which **{paired}** "
+            lead
+            + f"**{total_calls} complete calls**, of which **{paired}** "
             f"have a same-device reference under matching numerical semantics: **{fast} faster, {tied} tied, and {slow} slower** "
             f"(classified from the interquartile spread across three interleaved rounds; the remaining **{unp}** rows on MLU370 "
             "have no same-semantics device reference because CNNL/`torch_mlu` lacks BF16, FP8, INT32-output, or device linear-algebra primitives). "
-            "Each row's primary baseline is the fastest mature implementation available on the same device—including Inductor (`torch.compile`), "
-            f"library kernels, and eager execution—with every candidate required to pass the numerical criteria; see [v0.6-semantics.md]({md_link}) for details."
+            + tail
         )
         lines = [
             para,
@@ -304,34 +402,64 @@ def sync_readme_scoreboard_blocks(
     csv_path: Path | str,
     readme_paths: Sequence[Path | str],
     *,
-    md_link: str = "doc/plan/v0.6-semantics.md",
-    csv_link: str = "doc/plan/v0.6-semantics.csv",
+    md_link: str | None = None,
+    csv_link: str = DEFAULT_CSV_URL,
+    unpaired_csv_link: str = DEFAULT_UNPAIRED_CSV_URL,
+    check: bool = False,
 ) -> dict[str, Any]:
-    """Refresh `<!-- SCOREBOARD-SUMMARY:START/END -->` blocks in README files from `csv_path`."""
+    """Refresh or check marked scoreboard summary blocks across READMEs, site homepages, and manuals."""
     summary = summarize_scoreboard_csv(csv_path)
-    pattern = re.compile(
+    full_pattern = re.compile(
         re.escape(SCOREBOARD_README_START) + r".*?" + re.escape(SCOREBOARD_README_END),
         flags=re.DOTALL,
     )
+    inline_pattern = re.compile(
+        re.escape(SCOREBOARD_INLINE_START) + r".*?" + re.escape(SCOREBOARD_INLINE_END),
+        flags=re.DOTALL,
+    )
     updated: list[str] = []
+    drifted: list[str] = []
     for raw_path in readme_paths:
         path = Path(raw_path)
         text = path.read_text(encoding="utf-8")
-        if not pattern.search(text):
-            raise ValueError(f"Missing {SCOREBOARD_README_START} ... {SCOREBOARD_README_END} markers in {path}")
-        is_zh = path.name.endswith((".zh-CN.md", ".zh.md")) or "当前五出口同语义计分板" in text
-        block = (
-            f"{SCOREBOARD_README_START}\n"
-            + render_readme_scoreboard_summary(
-                summary,
-                lang="zh" if is_zh else "en",
-                md_link=md_link,
-                csv_link=csv_link,
+        has_full = bool(full_pattern.search(text))
+        has_inline = bool(inline_pattern.search(text))
+        if not has_full and not has_inline:
+            raise ValueError(
+                f"Missing {SCOREBOARD_README_START} or {SCOREBOARD_INLINE_START} markers in {path}"
             )
-            + f"\n{SCOREBOARD_README_END}"
-        )
-        new_text = pattern.sub(lambda _m: block, text, count=1)
+        lang = _infer_target_lang(path, text)
+        resolved_md_link, self_page = _resolve_target_md_link(path, lang, md_link)
+        new_text = text
+        if has_full:
+            block = (
+                f"{SCOREBOARD_README_START}\n"
+                + render_readme_scoreboard_summary(
+                    summary,
+                    lang=lang,
+                    md_link=resolved_md_link,
+                    csv_link=csv_link,
+                    unpaired_csv_link=unpaired_csv_link,
+                    self_page=self_page,
+                )
+                + f"\n{SCOREBOARD_README_END}"
+            )
+            new_text = full_pattern.sub(lambda _m: block, new_text, count=1)
+        if has_inline:
+            inline_block = (
+                f"{SCOREBOARD_INLINE_START}"
+                + render_inline_scoreboard_summary(
+                    summary,
+                    lang=lang,
+                    md_link=resolved_md_link or "scoreboard.md",
+                )
+                + f"{SCOREBOARD_INLINE_END}"
+            )
+            new_text = inline_pattern.sub(lambda _m: inline_block, new_text, count=1)
         if new_text != text:
-            path.write_text(new_text, encoding="utf-8")
-            updated.append(str(path))
-    return {"summary": summary, "updated": updated}
+            if check:
+                drifted.append(str(path))
+            else:
+                path.write_text(new_text, encoding="utf-8")
+                updated.append(str(path))
+    return {"summary": summary, "updated": updated, "drifted": drifted, "ok": not drifted}
