@@ -45,11 +45,12 @@ intent-bench run softmax \
 
 ### SG2044 / riscv64 目标机
 
-SG2044（glibc ≥2.38，Python 3.10–3.11）升级 `pip>=24.2` 后可直接从 PyPI 安装原生 `manylinux_2_38_riscv64` 的 `weft-core`、`triton-weft` 与 `intentdsl-bench`：
+SG2044（glibc ≥2.38，Python 3.10–3.11）升级 `pip>=24.2` 后可直接从 PyPI 安装原生 `manylinux_2_38_riscv64` 的 `"intentdsl[cpu]"` 与 `intentdsl-bench`：
 
 ```sh
 python -m pip install -U "pip>=24.2"
-python -m pip install triton-weft intentdsl-bench
+python -m pip install "intentdsl[cpu]" intentdsl-bench
+intentdsl doctor --backend weft
 ```
 
 输出根目录默认遵循 XDG 规范（`${XDG_STATE_HOME:-~/.local/state}/intent-bench`），也可通过 `INTENT_BENCH_OUTPUT_ROOT`、`--output-root` 或 `~/.config/intent-bench/config.json` 中的 `{"output_root":"/absolute/path"}` 覆盖。

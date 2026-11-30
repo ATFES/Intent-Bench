@@ -47,11 +47,12 @@ intent-bench run softmax \
 
 ### SG2044 / riscv64 hosts
 
-On SG2044 (`riscv64`, glibc ≥2.38, Python 3.10–3.11), upgrade `pip` to `>=24.2` first so `pip` matches `manylinux_2_38_riscv64`, then install `triton-weft` (`weft-core`) and `intentdsl-bench` directly from PyPI:
+On SG2044 (`riscv64`, glibc ≥2.38, Python 3.10–3.11), upgrade `pip` to `>=24.2` first so `pip` matches `manylinux_2_38_riscv64`, then install `"intentdsl[cpu]"` and `intentdsl-bench` directly from PyPI:
 
 ```sh
 python -m pip install -U "pip>=24.2"
-python -m pip install triton-weft intentdsl-bench
+python -m pip install "intentdsl[cpu]" intentdsl-bench
+intentdsl doctor --backend weft
 ```
 
 The output root defaults to the XDG state path (`${XDG_STATE_HOME:-~/.local/state}/intent-bench`) and can be overridden via `INTENT_BENCH_OUTPUT_ROOT`, `--output-root` or `output_root` in `~/.config/intent-bench/config.json`. Implementations
