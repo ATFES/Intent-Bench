@@ -103,7 +103,7 @@ def build(name="softmax"):
 
         impls.update(cpu_rows(name))
         impls.update(mlu_rows(name))
-        impls.update(v2_registrations(_softmax_def))
+        impls.update(v2_registrations(_softmax_def, workload_tag=name))
     return Workload(
         name,
         cases,

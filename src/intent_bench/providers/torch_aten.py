@@ -482,6 +482,34 @@ _SEMANTIC_TIERS_BY_TAG: dict[tuple[str, str], tuple[SemanticTier, ...]] = {
             note="Centered Welford variance; author program explicitly specifies raw moments E[x^2]-E[x]^2",
         ),
     ),
+    ("program/softmax", "torch"): (
+        SemanticTier(
+            tier="approximate_div",
+            implementation="torch",
+            device_kinds=("mlu",),
+            compiler_options={"variant": "softmax_approximate_div"},
+            scoreboard_primary=True,
+            note="torch_mlu softmax dispatches to CNNL cnnlSoftmaxForward_v2 (measured max error 2.72 ULP, non-RN)",
+        ),
+    ),
+    ("program/softmax", "aten:source"): (
+        SemanticTier(
+            tier="default",
+            implementation="aten:source",
+            device_kinds=("mlu",),
+            scoreboard_primary=True,
+            note="Explicit FP32 exp and strict RN division composition matching author contract on MLU",
+        ),
+    ),
+    ("softmax", "aten:source"): (
+        SemanticTier(
+            tier="default",
+            implementation="aten:source",
+            device_kinds=("mlu",),
+            scoreboard_primary=True,
+            note="Explicit FP32 exp and strict RN division composition matching author contract on MLU",
+        ),
+    ),
 }
 
 
@@ -561,6 +589,7 @@ PROVIDER = ReferenceProvider(
                 "aten:source",
                 ("cpu", "cuda", "mlu"),
                 "ATen composition at the author rounding points",
+                semantic_tiers=_tiers("program/" + name, "aten:source"),
             )
             for name in _PROGRAM_ATEN_SOURCE
         ),

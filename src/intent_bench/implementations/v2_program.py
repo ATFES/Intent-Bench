@@ -148,6 +148,8 @@ def resolve_variant_symbol(tag: str, default_symbol: str, *, case=None, env=None
             f"semantic comparison tier {tier_name or ref_num!r} is not registered for {tag} on {device}"
         )
     if st is not None and "variant" in st.compiler_options:
+        if default_symbol.endswith("_f32") and "variant_f32" in st.compiler_options:
+            return str(st.compiler_options["variant_f32"])
         return str(st.compiler_options["variant"])
     return default_symbol
 
