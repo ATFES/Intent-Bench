@@ -400,3 +400,53 @@ def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
         with device_window("cpu", lock_dir=tmp_path / "inner_locks"):
             pass
 
+
+def test_declarative_strongest_reference_selection():
+    from compilerinfra_bench import CandidateMeasurement, select_strongest_reference
+    from intent_bench.scoreboard import scoreboard_candidates_for
+
+    # 1. All 64 scoreboard workloads declaratively expose compiled + eager/library candidates.
+    cpu_rms = scoreboard_candidates_for("rms_norm_backward", device_kind="cpu")
+    by_impl = {c["implementation"]: c["category"] for c in cpu_rms}
+    assert by_impl["inductor"] == "compiled"
+    assert by_impl["aten:cpu"] == "eager"
+    assert by_impl["torch"] == "eager"
+
+    # 2. Primary baseline picks fastest across compiled/library/eager; eager stays auxiliary.
+    v2_rounds = ([13000.0, 13050.0, 13100.0, 13050.0],) * 3
+    sel = select_strongest_reference(
+        v2_rounds,
+        [
+            CandidateMeasurement("aten:cpu", "eager", "passed", ([118000.0, 118100.0, 118200.0, 118050.0],) * 3),
+            CandidateMeasurement("inductor", "compiled", "passed", ([8550.0, 8600.0, 8650.0, 8600.0],) * 3),
+        ],
+    )
+    assert sel.reference == "inductor"
+    assert sel.classification == "slower"
+    assert sel.classification_zh == "慢"
+    assert sel.eager_reference == "aten:cpu"
+    assert sel.eager_us == 118075.0
+    assert sel.compiled_status == "selected"
+
+    # 3. Failed Inductor records explicit reason and falls back to next-strongest valid reference.
+    sel_fb = select_strongest_reference(
+        ([50.0, 51.0, 50.5, 50.2],) * 3,
+        [
+            CandidateMeasurement(
+                "inductor",
+                "compiled",
+                "compilation_failed",
+                (),
+                error="BackendCompilerFailed: cnas cannot load .mlisa",
+            ),
+            CandidateMeasurement("cnnl", "library", "passed", ([65.0, 66.0, 65.5, 65.2],) * 3),
+            CandidateMeasurement("aten:source", "eager", "passed", ([420.0, 422.0, 421.0, 420.5],) * 3),
+        ],
+    )
+    assert sel_fb.reference == "cnnl"
+    assert sel_fb.classification == "faster"
+    assert sel_fb.eager_reference == "aten:source"
+    assert sel_fb.compiled_status == "failed"
+    assert "cnas cannot load .mlisa" in sel_fb.compiled_note
+
+

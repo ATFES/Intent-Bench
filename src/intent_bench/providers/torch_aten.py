@@ -431,6 +431,55 @@ _SEMANTIC_TIERS_BY_TAG: dict[tuple[str, str], tuple[SemanticTier, ...]] = {
             note="Native BF16 AMX batched GEMM under explicit allow_subnormal_ftz variant",
         ),
     ),
+    ("group7/retention_recurrence", "torch"): (
+        SemanticTier(
+            tier="parallel_decay",
+            implementation="torch",
+            device_kinds=("cpu", "cuda", "mlu"),
+            scoreboard_primary=False,
+            note="Parallel decay-matrix expansion; violates author I.ordered step-by-step FP32 state overflow",
+        ),
+    ),
+    ("group7/retention_recurrence", "aten:cpu"): (
+        SemanticTier(
+            tier="parallel_decay",
+            implementation="aten:cpu",
+            device_kinds=("cpu",),
+            scoreboard_primary=False,
+            note="Parallel decay-matrix expansion; violates author I.ordered step-by-step FP32 state overflow",
+        ),
+    ),
+    ("group7/attention_unscaled_max", "torch"): (
+        SemanticTier(
+            tier="sdpa",
+            implementation="torch",
+            device_kinds=("cpu",),
+            compiler_options={
+                "variant": "attention_unscaled_max_approximate_exp",
+                "reference_numerics": "aten_cpu_sdpa",
+            },
+            scoreboard_primary=True,
+            note="PyTorch CPU SDPA under explicit approximate weight exp variant",
+        ),
+    ),
+    ("program/layer_norm", "torch"): (
+        SemanticTier(
+            tier="welford",
+            implementation="torch",
+            device_kinds=("cpu", "cuda", "mlu"),
+            scoreboard_primary=False,
+            note="Centered Welford variance; author program explicitly specifies raw moments E[x^2]-E[x]^2",
+        ),
+    ),
+    ("program/layer_norm", "aten:cpu"): (
+        SemanticTier(
+            tier="welford",
+            implementation="aten:cpu",
+            device_kinds=("cpu",),
+            scoreboard_primary=False,
+            note="Centered Welford variance; author program explicitly specifies raw moments E[x^2]-E[x]^2",
+        ),
+    ),
 }
 
 
@@ -441,6 +490,7 @@ def _tiers(tag: str, impl: str) -> tuple[SemanticTier, ...]:
 PROVIDER = ReferenceProvider(
     name="torch_aten",
     description="PyTorch eager, libtorch/ATen native, and SDPA reference implementations.",
+    category="eager",
     implementation_descriptions={
         "torch": "Independent PyTorch implementation.",
         "aten:cpu": "Native libtorch/ATen CPU operations; outputs bound in advance and timed without Python submission.",
@@ -484,7 +534,13 @@ PROVIDER = ReferenceProvider(
         ),
         # Installed author programs (program/*)
         *(
-            program_claim(name, "torch", ("cpu", "cuda", "mlu"), desc)
+            program_claim(
+                name,
+                "torch",
+                ("cpu", "cuda", "mlu"),
+                desc,
+                semantic_tiers=_tiers("program/" + name, "torch"),
+            )
             for name, desc in _PROGRAM_TORCH
         ),
         *(
@@ -573,6 +629,7 @@ PROVIDER = ReferenceProvider(
             device_kinds=("cpu",),
             prepare=_prepare_flash_cpu_backward,
             semantic_tiers=_tiers("corpus/triton/flash_attention_backward", "aten:sdpa"),
+            category="library",
         ),
         # Native libtorch/ATen CPU bindings on structured corpus workloads
         *(
@@ -599,6 +656,7 @@ PROVIDER = ReferenceProvider(
             "aten:grouped_conv",
             ("cpu",),
             "intent_bench.sides.mojo_varlen_causal_conv1d_source:prepare_grouped",
+            category="library",
         ),
         side_entry_claim(
             "corpus/mojo/layer_norm_backward",

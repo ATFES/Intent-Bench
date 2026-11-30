@@ -47,6 +47,7 @@ def _prepare_cpu(name: str, case, x, env):
 PROVIDER = ReferenceProvider(
     name="numpy_openblas",
     description="Independent NumPy / OpenBLAS CPU reference implementations.",
+    category="eager",
     implementation_descriptions={"numpy": "Independent NumPy implementation."},
     claims=(
         ProviderClaim(

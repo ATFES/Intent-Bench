@@ -91,9 +91,12 @@ def compile_single(
 
 def functional_launch(function) -> PreparedCall:
     state: dict[str, TensorTree] = {}
+    fn_holder = [function]
 
     def launch():
-        state["output"] = function()
+        state["output"] = fn_holder[0]()
         return state["output"]
 
-    return PreparedCall(launch=launch, result=lambda: state["output"])
+    call = PreparedCall(launch=launch, result=lambda: state["output"])
+    call._fn_holder = fn_holder
+    return call

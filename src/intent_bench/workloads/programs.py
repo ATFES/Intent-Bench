@@ -165,18 +165,31 @@ def _q4_reference(values, env, implementation):
         def compile(self, *args, **kwargs):
             return None
         def call(self, program, weights, activation):
-            if implementation == "aten:source":
+            if implementation in {"aten:source", "inductor"}:
                 import torch
+                from ..providers._common import attach_inductor_warmup, compile_with_inductor
                 from ..references.aten_rows import q4_projection
                 from ..corpus._common.measurement import functional_launch
                 device = _device(env, implementation)
                 if device.startswith("mlu"):
                     import torch_mlu
+                if device == "cpu":
+                    torch.set_num_threads(env.threads)
                 args = tuple(torch.as_tensor(v.data, device=device) for v in (weights, activation))
-                call = functional_launch(lambda: q4_projection(*args))
+                raw_fn = lambda: q4_projection(*args)
+                fn = compile_with_inductor(raw_fn) if implementation == "inductor" else raw_fn
+                call = functional_launch(fn)
                 call.device = device
-                call.metadata["library"] = "ATen Q4_K dot including Q8_K activation quantization"
-                self.invocation = attach_device_call(call)
+                call.owners = args
+                call.metadata["library"] = (
+                    f"PyTorch Inductor Q4_K dot ({device})"
+                    if implementation == "inductor"
+                    else "ATen Q4_K dot including Q8_K activation quantization"
+                )
+                call = attach_device_call(call)
+                if implementation == "inductor":
+                    call = attach_inductor_warmup(call)
+                self.invocation = call
             elif implementation == "ggml":
                 from dataclasses import replace
                 from ..implementations.native_libraries import ggml
@@ -200,6 +213,25 @@ def _q4_reference(values, env, implementation):
 
 
 def prepare_program_reference(name, values, env, implementation="torch", *, allow_subnormal_ftz=False):
+    if implementation == "inductor" and name != "q4_projection":
+        import torch
+        from ..providers._common import attach_inductor_warmup, compile_with_inductor
+        from ..providers.torch_aten import _PROGRAM_ATEN_SOURCE
+
+        base_impl = "aten:source" if name in _PROGRAM_ATEN_SOURCE else "torch"
+        if env.device in ("cpu", "auto"):
+            torch.set_num_threads(env.threads)
+        call = prepare_program_reference(
+            name, values, env, base_impl, allow_subnormal_ftz=allow_subnormal_ftz
+        )
+        holder = getattr(call, "_fn_holder", None)
+        if not holder:
+            raise NotImplementedError((name, "inductor"))
+        orig_fn = holder[0]
+        holder[0] = compile_with_inductor(orig_fn)
+        call.metadata["library"] = f"PyTorch Inductor ({call.device}, from {base_impl})"
+        call = attach_device_call(call)
+        return attach_inductor_warmup(call)
     if implementation == "ggml" and name in ("relu", "transpose", "layer_norm", "softmax"):
         from ..implementations.native_libraries import ggml
         args = tuple(arg.to_numpy() if hasattr(arg, "to_numpy") else arg for arg in values["arguments"])
@@ -433,7 +465,10 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
         if isinstance(value, Array):
             return buffers[id(value)]
         return results[id(value)]() if id(value) in results else value
-    return replace(context.invocation, result=lambda: map_leaves(output, observe))
+    wrapped = replace(context.invocation, result=lambda: map_leaves(output, observe))
+    if hasattr(context.invocation, "_fn_holder"):
+        wrapped._fn_holder = context.invocation._fn_holder
+    return wrapped
 
 
 def register(suite):

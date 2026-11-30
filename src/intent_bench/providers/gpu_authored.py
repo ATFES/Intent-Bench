@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import partial
 
-from compilerinfra_bench import ProviderClaim, ReferenceProvider, attach_device_call
+from compilerinfra_bench import ProviderClaim, ReferenceProvider, SemanticTier, attach_device_call
 
 from ..model import EnvironmentUnavailable, PreparedCall
 from ._common import program_claim
@@ -179,7 +179,28 @@ PROVIDER = ReferenceProvider(
         "cutile": "Native cuTile implementation.",
     },
     claims=(
-        *(program_claim(name, "triton", ("cuda",), desc) for name, desc in _PROGRAM_TRITON),
+        *(
+            program_claim(
+                name,
+                "triton",
+                ("cuda",),
+                desc,
+                semantic_tiers=(
+                    (
+                        SemanticTier(
+                            tier="welford",
+                            implementation="triton",
+                            device_kinds=("cuda",),
+                            scoreboard_primary=False,
+                            note="Centered variance; author program explicitly specifies raw moments E[x^2]-E[x]^2",
+                        ),
+                    )
+                    if name == "layer_norm"
+                    else ()
+                ),
+            )
+            for name, desc in _PROGRAM_TRITON
+        ),
         *(program_claim(name, "cutile", ("cuda",), desc) for name, desc in _PROGRAM_CUTILE),
         ProviderClaim(
             tag="group7/sliding_window_attention",
