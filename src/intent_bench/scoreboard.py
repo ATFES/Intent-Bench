@@ -117,7 +117,7 @@ def format_scoreboard_row(
 ) -> dict[str, Any]:
     """Serialize a `StrongestReferenceSelection` into the standard scoreboard CSV schema."""
     prev = dict(previous) if previous else {}
-    cls_zh = selection.classification_zh
+    cls_zh = selection.classification_zh or "无有效对照"
     if selection.ratio is not None:
         med_only = "快" if selection.ratio < 0.95 else ("慢" if selection.ratio > 1.05 else "平")
     else:

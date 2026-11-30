@@ -520,7 +520,7 @@ PROVIDER = ReferenceProvider(
             group7_claim(
                 name,
                 "torch",
-                ("cpu", "cuda", "mlu"),
+                ("cpu", "cuda") if name == "triangular_solve" else ("cpu", "cuda", "mlu"),
                 semantic_tiers=_tiers("group7/" + name, "torch"),
             )
             for name in _ALL_GROUP7
@@ -539,7 +539,7 @@ PROVIDER = ReferenceProvider(
             program_claim(
                 name,
                 "torch",
-                ("cpu", "cuda", "mlu"),
+                ("cpu", "cuda") if name == "cholesky" else ("cpu", "cuda", "mlu"),
                 desc,
                 semantic_tiers=_tiers("program/" + name, "torch"),
             )
