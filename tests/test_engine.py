@@ -470,4 +470,37 @@ def test_mlu_softmax_approximate_div_tier_and_readme_sync(tmp_path):
     assert "尾" in zh_md.read_text(encoding="utf-8")
 
 
+def test_xdg_default_output_root_and_runs_latest_symlink(tmp_path, monkeypatch):
+    import os
+    from intent_bench.output import output_root
+    from intent_bench.request import RunRequest
+    from intent_bench.service import execute_local
+
+    xdg_state = tmp_path / "xdg-state"
+    xdg_cfg = tmp_path / "xdg-cfg"
+    monkeypatch.delenv("INTENT_BENCH_OUTPUT_ROOT", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(xdg_state))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_cfg))
+
+    root = output_root()
+    assert root == (xdg_state / "intent-bench").absolute()
+
+    req = RunRequest(
+        "examples/custom.py:bench",
+        ("mutable",),
+        Environment(name="local", device="cpu"),
+        Measurement(enabled=False),
+    )
+    out1 = execute_local(req)
+    out2 = execute_local(req)
+
+    assert out1.directory != out2.directory
+    assert out1.directory.parent == root / "runs"
+    assert out2.directory.parent == root / "runs"
+    assert (out1.directory / "results.json").is_file()
+    assert (out2.directory / "results.json").is_file()
+    latest = root / "latest"
+    assert latest.is_symlink()
+    assert os.readlink(latest) == f"runs/{out2.directory.name}"
+    assert len(read(latest)) == 1
 
