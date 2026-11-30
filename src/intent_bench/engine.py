@@ -543,6 +543,7 @@ def assign_speedups(rows, baseline):
             row.baseline_ms = anchor.median_ms
             row.speedup = anchor.median_ms / row.median_ms
             if all(math.isfinite(x) and x > 0 for group in (row.samples_ms, anchor.samples_ms) for x in group):
-                comparison = compare_latency([(row.samples_ms, anchor.samples_ms)])
+                floor_us = max(r.metadata.get("timer_floor_us", 0.0) for r in (row, anchor))
+                comparison = compare_latency([(row.samples_ms, anchor.samples_ms)], resolution=floor_us / 1000)
                 if comparison is not None:
                     row.latency_comparison = asdict(comparison)

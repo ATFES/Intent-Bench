@@ -167,7 +167,7 @@ def format_scoreboard_row(
 
 
 def evaluate_scoreboard_row(
-    v2_rounds_us: Sequence[Sequence[float]],
+    v2_rounds_us: Sequence[Sequence[float]] | CandidateMeasurement,
     candidates: Sequence[CandidateMeasurement],
     *,
     device: str,
@@ -182,13 +182,12 @@ def evaluate_scoreboard_row(
     other_contract: str = "",
     other_us: Any = "",
 ) -> tuple[StrongestReferenceSelection, dict[str, Any]]:
-    short_limit = 8.0 if device == "5090d" else 0.0
-    resolution = 2.1 if device == "5090d" else 0.0
+    """Score recorded measurements, or historical sample arrays without timer metadata."""
+    observed = isinstance(v2_rounds_us, CandidateMeasurement)
     sel = select_strongest_reference(
-        v2_rounds_us,
+        v2_rounds_us.rounds_us if observed else v2_rounds_us,
         candidates,
-        short_limit=short_limit,
-        resolution=resolution,
+        resolution=v2_rounds_us.timer_floor_us if observed else 0.0,
     )
     row = format_scoreboard_row(
         sel,

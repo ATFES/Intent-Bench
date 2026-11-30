@@ -414,6 +414,25 @@ def test_declarative_strongest_reference_selection():
     assert "cnas cannot load .mlisa" in sel_fb.compiled_note
 
 
+def test_scoreboard_uses_recorded_timer_floor():
+    from compilerinfra_bench import CandidateMeasurement
+    from intent_bench.scoreboard import evaluate_scoreboard_row
+
+    def measurement(name, us, floor):
+        return CandidateMeasurement.from_results([{
+            "implementation": name, "status": "passed", "samples_ms": [us / 1000] * 5,
+            "metadata": {"timer_floor_us": floor},
+        }])
+
+    for label in ("5090d", "other"):
+        for floor, expected in ((0.5, "faster"), (1.5, "tie")):
+            selection, _ = evaluate_scoreboard_row(
+                measurement("v2", 6, 0.5), [measurement("reference", 7, floor)],
+                device=label, exit_name="triton", workload="softmax", case="short",
+            )
+            assert selection.classification == expected
+
+
 def test_mlu_softmax_approximate_div_tier_and_readme_sync(tmp_path):
     import csv
     from intent_bench.implementations.v2_program import resolve_variant_symbol
