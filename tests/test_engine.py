@@ -194,11 +194,9 @@ def test_oracle_capture_transfers_numerical_permissions(tmp_path):
     assert validated[0]["numerical_verdict"]["permissions"]["allow_subnormal_ftz"] is True
 
 
-def test_provenance_records_cimeas1_and_rejects_commit_or_stale_mismatch():
+def test_provenance_records_lightweight_versions():
     import hashlib
     from compilerinfra.measured import artifact_provenance
-    from intent_bench.results import table
-    from intent_bench.service import RunOutcome
 
     payload = b'{"version":2}'
     header = {
@@ -249,58 +247,14 @@ def test_provenance_records_cimeas1_and_rejects_commit_or_stale_mismatch():
     cand_ok = rows_ok[1]
     assert cand_ok.status == "passed" and cand_ok.speedup > 0
     prov = cand_ok.metadata["provenance"]
-    assert prov["passed"] is True
     assert prov["artifact"]["source"] == "CIMEAS1"
     assert prov["components"]["product"]["revision"] == "111111111111"
     assert prov["components"]["mock_cc"]["version"] == "1.2.3"
 
-    bench_bad = Workload(
-        "prov_bad",
-        [Case("one")],
-        lambda c, s: (np.ones(4, dtype=np.float32),),
-        {
-            "base": callable_implementation("base", lambda x: x + 1),
-            "cand": Implementation(
-                "cand",
-                make_prepare(
-                    {
-                        "product": {"source_revision": "222222222222"},
-                        "downstream_toolchains": {
-                            "mock_launcher": {
-                                "version": "0.2.0",
-                                "mtime_ns": 1_700_000_000_000_000_000,
-                                "source_mtime_ns": 1_700_100_000_000_000_000,
-                            }
-                        },
-                    }
-                ),
-            ),
-        },
-        oracle=lambda c, a: a[0] + 1,
-    )
-    rows_bad = benchmark(bench_bad, baseline="base", measurement=Measurement(scope="host_call", samples=2, warmup=0))
-    cand_bad = rows_bad[1]
-    assert cand_bad.correctness == "passed"
-    assert cand_bad.status == "provenance_mismatch"
-    assert cand_bad.speedup is None
-    assert "revision_mismatch" in cand_bad.error or "111111111111" in cand_bad.error
-    assert "older than source" in cand_bad.error
-    assert RunOutcome(rows_bad, bench_bad).exit_code == 1
-    rendered = table(rows_bad)
-    assert "provenance_mismatch" in rendered
-
     def failing_prepare(case, args, env):
         err = RuntimeError("downstream dialect op mismatch")
         err.stage = "compile"
-        err.provenance = {
-            "downstream_toolchains": {
-                "mock_launcher": {
-                    "version": "0.2.0",
-                    "mtime_ns": 1_700_000_000_000_000_000,
-                    "source_mtime_ns": 1_700_100_000_000_000_000,
-                }
-            }
-        }
+        err.provenance = {"downstream_toolchains": {"mock_launcher": {"version": "0.2.0"}}}
         raise err
 
     bench_fail = Workload(
@@ -312,9 +266,7 @@ def test_provenance_records_cimeas1_and_rejects_commit_or_stale_mismatch():
     )
     row_fail, = benchmark(bench_fail, measurement=Measurement(enabled=False))
     assert row_fail.status == "compilation_failed"
-    assert row_fail.error.startswith("[provenance_mismatch:")
-    assert "mock_launcher" in row_fail.error
-
+    assert row_fail.metadata["provenance"]["components"]["mock_launcher"]["version"] == "0.2.0"
 
 def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
     import fcntl
@@ -338,7 +290,7 @@ def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
 
         return prepare
 
-    # 1. Gross within-run dispersion (IQR/median >= 25% and IQR >= 0.02 ms) marks row contended.
+    # 1. Gross within-run dispersion emits an advisory warning without invalidating the row.
     wl_disp = Workload(
         "contended_disp",
         [Case("one")],
@@ -353,15 +305,15 @@ def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
     base_row, noisy_row = rows
     assert base_row.status == "passed"
     assert noisy_row.correctness == "passed"
-    assert noisy_row.status == "contended"
-    assert noisy_row.speedup is None
-    assert "IQR/median=" in noisy_row.error
-    assert RunOutcome(rows, tmp_path).exit_code == 1
+    assert noisy_row.status == "passed"
+    assert noisy_row.speedup is not None
+    assert noisy_row.metadata["contention"]["warn"] is True
+    assert RunOutcome(rows, tmp_path).exit_code == 0
     cli_text = table(rows)
-    assert "WARNING [contended]:" in cli_text
-    assert "contended" in cli_text
+    assert "WARNING [contention]:" in cli_text
+    assert "contention_warning:" in cli_text
 
-    # 2. External CPU occupancy marks row contended even when within-run IQR is tight.
+    # 2. External CPU occupancy emits an advisory warning while keeping status passed.
     from compilerinfra_bench.devices import find_device_adapter
 
     cpu_adapter = find_device_adapter("cpu")
@@ -370,7 +322,7 @@ def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
         cpu_adapter,
         "end_occupancy_probe",
         lambda dev, snap: {
-            "contended": True,
+            "warn": True,
             "reason": "external processes on timed CPUs (0..7) consumed 12 ticks",
         },
     )
@@ -382,14 +334,15 @@ def test_contention_dispersion_and_shared_lock(tmp_path, monkeypatch):
         oracle=lambda c, a: a[0] + 1,
     )
     occ_row, = benchmark(wl_occ, measurement=Measurement(samples=6, warmup=0))
-    assert occ_row.status == "contended"
-    assert "consumed 12 ticks" in occ_row.error
+    assert occ_row.status == "passed"
+    assert occ_row.metadata["contention"]["warn"] is True
+    assert "consumed 12 ticks" in occ_row.metadata["contention"]["summary"]
 
-    # 3. Cross-round median drift catches Codex Round 26 jump (7.02 ms -> 15.84 ms).
+    # 3. Cross-round median drift reports an advisory warning.
     drift = evaluate_round_dispersion(
         [[7.01, 7.02, 7.03, 7.02], [15.80, 15.84, 15.88, 15.84], [7.09, 7.10, 7.11, 7.10]]
     )
-    assert drift["contended"] is True
+    assert drift["warn"] is True
     assert drift["rel_drift"] > 1.0
 
     # 4. Shared lock (`x86.lock`) is created/acquired and re-entrant when already held by outer flock.

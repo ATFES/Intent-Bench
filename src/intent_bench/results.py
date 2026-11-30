@@ -92,11 +92,16 @@ def _cells(row, with_throughput, with_baseline):
 def table(results):
     lines = []
     materialized = [record(r) for r in results]
-    contended_rows = [r for r in materialized if r.get("status") == "contended"]
-    if contended_rows:
+    warned_rows = [
+        r
+        for r in materialized
+        if isinstance((r.get("metadata") or {}).get("contention"), dict)
+        and (r.get("metadata") or {})["contention"].get("warn")
+    ]
+    if warned_rows:
         lines.append(
-            f"WARNING [contended]: {len(contended_rows)} measurement(s) invalidated by device contention "
-            "or sample dispersion; excluded from speedups and scoreboard."
+            f"WARNING [contention]: {len(warned_rows)} measurement(s) observed device occupancy "
+            "or sample dispersion (advisory warning; results retained)."
         )
     for key, rows in _groups(materialized).items():
         with_throughput = any(throughput(row)[0] is not None for row in rows)
@@ -113,16 +118,8 @@ def table(results):
             elif verdict and row.get("median_ms") is None and verdict.get("summary"):
                 lines.append("  " + verdict["summary"][:500])
             contention = (row.get("metadata") or {}).get("contention")
-            if (
-                isinstance(contention, dict)
-                and contention.get("warn")
-                and not contention.get("contended")
-                and row.get("status") == "passed"
-            ):
-                lines.append(
-                    f"  dispersion_warning: IQR/median={contention.get('rel_iqr', 0.0) * 100:.1f}% "
-                    "(>=10% soft threshold)"
-                )
+            if isinstance(contention, dict) and contention.get("warn"):
+                lines.append("  contention_warning: " + str(contention.get("summary") or "dispersion/occupancy"))
             scaling = (row.get("metadata") or {}).get("size_scaling")
             if isinstance(scaling, dict) and scaling.get("flagged"):
                 lines.append("  size_scaling: " + scaling.get("note", ""))

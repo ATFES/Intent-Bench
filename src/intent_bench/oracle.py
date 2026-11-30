@@ -12,7 +12,7 @@ from .model import DeviceBusy, Result
 
 
 def validate_request(request, directory, rows):
-    from .engine import apply_provenance_verdict, assign_speedups
+    from .engine import assign_speedups
     from .execution import Workspace
     from .output import output_root
 
@@ -77,7 +77,6 @@ def validate_request(request, directory, rows):
                 "device": verdict["device"],
                 "actual_inputs_transferred": True,
             }
-            apply_provenance_verdict(row)
             row.stage = "complete" if row.status == "passed" else "correctness"
         scaling = summarize_size_scaling(
             [

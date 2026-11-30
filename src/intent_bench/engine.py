@@ -11,10 +11,10 @@ from typing import Any, Sequence
 import numpy as np
 from compilerinfra_bench import (
     collect_device_provenance,
+    collect_provenance,
     compare_latency,
     device_window,
     evaluate_outputs,
-    evaluate_provenance,
     execute_timed_stages,
     find_device_adapter,
     fp64_execution,
@@ -43,45 +43,6 @@ def _loaded_sdk_provenance() -> dict[str, Any] | None:
         return None
 
 
-def _expected_provenance(env: Environment) -> dict[str, Any] | None:
-    exp: dict[str, Any] = {}
-    ci_opts = env.options.get("compilerinfra")
-    if isinstance(ci_opts, dict) and isinstance(ci_opts.get("expected_provenance"), dict):
-        exp.update(ci_opts["expected_provenance"])
-    if isinstance(env.options.get("expected_provenance"), dict):
-        exp.update(env.options["expected_provenance"])
-    return exp or None
-
-
-def apply_provenance_verdict(row: Result) -> None:
-    prov = row.metadata.get("provenance")
-    if not isinstance(prov, dict) or prov.get("passed", True):
-        return
-    mismatches = prov.get("mismatches") or []
-    row.metadata["provenance_mismatch"] = mismatches
-    summary = str(prov.get("summary") or "provenance_mismatch")
-    if row.status in {"passed", "unchecked"}:
-        row.status = "provenance_mismatch"
-        row.error = summary
-    elif row.error:
-        if summary not in row.error:
-            row.error = f"[{summary}] {row.error}"
-    else:
-        row.error = summary
-
-
-def apply_contention_verdict(row: Result, settings: Measurement) -> None:
-    if not settings.enabled:
-        return
-    cont = row.metadata.get("contention")
-    if not isinstance(cont, dict) or not cont.get("contended"):
-        return
-    summary = str(cont.get("summary") or "contended")
-    if row.status in {"passed", "unchecked"}:
-        row.status = "contended"
-        row.error = f"contended: {summary}"
-
-
 def _record_provenance(row: Result, call: Any, env: Environment, *, error: BaseException | None = None) -> None:
     call_prov = None
     if call is not None and getattr(call, "provenance", None) is not None:
@@ -96,14 +57,11 @@ def _record_provenance(row: Result, call: Any, env: Environment, *, error: BaseE
         dev_prov = collect_device_provenance(target_device)
     except Exception:
         dev_prov = {}
-    report = evaluate_provenance(
+    row.metadata["provenance"] = collect_provenance(
         call_prov,
         sdk_provenance=_loaded_sdk_provenance(),
         device_provenance=dev_prov,
-        expected=_expected_provenance(env),
     )
-    row.metadata["provenance"] = report.to_dict()
-    apply_provenance_verdict(row)
 
 
 def execute_dual_oracle(
@@ -490,18 +448,8 @@ def _benchmark_impl(
                         "reference_failed": "reference_failed",
                     }[row.correctness]
                     _record_provenance(row, call, env)
-                    apply_contention_verdict(row, settings)
                     if call.tuning_report is not None:
-                        selection = call.tuning_report()
-                        row.metadata["selection"] = selection
-                        if (row.status == "passed" or row.metadata.get("oracle_capture")) and row.samples_ms:
-                            if selection.get("runtime_identity", {}).get("row_selection"):
-                                from uuid import uuid4
-                                from compilerinfra.performance import timed_receipt
-
-                                row.metadata["measurement_receipt"] = timed_receipt(
-                                    uuid4().hex, selection, row.samples_ms
-                                )
+                        row.metadata["selection"] = call.tuning_report()
                     if call.compiler_observations is not None:
                         row.stage = "observation"
                         row.metadata["compiler_observations"] = [

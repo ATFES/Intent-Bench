@@ -6,7 +6,6 @@ import re
 from compilerinfra_bench import (
     SentinelGuard,
     attach_device_call,
-    file_provenance,
     find_device_adapter,
     git_checkout_provenance,
     seed_sentinel,
@@ -359,8 +358,7 @@ def extract_v2_provenance(
             prod.setdefault("source", "manifest")
             if "compilerinfra" not in out and isinstance(desc.get("compilerinfra_provenance"), dict):
                 out["compilerinfra"] = {**desc["compilerinfra_provenance"], "source": "manifest"}
-        if "sha256" not in prod:
-            prod.update(file_provenance(compiler.library.path))
+        prod.setdefault("library_path", str(compiler.library.path))
     prod.setdefault("name", "intentdsl")
     prod.setdefault("python_version", getattr(intentdsl, "__version__", ""))
     prod.setdefault("python_path", str(Path(intentdsl.__file__).resolve()))
