@@ -1,26 +1,54 @@
-name: device checks
+name: hardware suites
 on:
   workflow_dispatch:
     inputs:
-      suite:
+      target:
+        description: Hardware runner group to execute
         type: choice
-        options: [gpu, cpu, rvv, mlu]
+        options: [all, gpu, x86, mlu, rvv]
+        default: all
+        required: true
+      mode:
+        description: Run numerical check only or full timed measurement
+        type: choice
+        options: [check-only, timed]
+        default: check-only
         required: true
       implementations:
-        description: Comma-separated implementations (empty uses each suite target)
+        description: Comma-separated implementations (empty selects suite defaults)
         default: ''
       options:
-        description: Environment options as a JSON object
+        description: Optional environment options JSON object
         default: '{}'
       python:
-        description: Python executable with the selected device SDKs
+        description: Python executable on the runner with target SDKs installed
         default: python3
 
 jobs:
-  check:
-    runs-on: [self-hosted, intent-bench]
+  hardware:
+    name: ${{ matrix.label }} (${{ matrix.suite }})
+    if: ${{ inputs.target == 'all' || inputs.target == matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: gpu
+            suite: gpu
+            device: cuda:0
+          - label: x86
+            suite: cpu
+            device: cpu
+          - label: mlu
+            suite: mlu
+            device: mlu:0
+          - label: rvv
+            suite: rvv
+            device: cpu
+    runs-on: [self-hosted, linux, '${{ matrix.label }}']
     env:
-      BENCH_SUITE: ${{ inputs.suite }}
+      BENCH_SUITE: ${{ matrix.suite }}
+      BENCH_DEVICE: ${{ matrix.device }}
+      BENCH_MODE: ${{ inputs.mode }}
       BENCH_IMPLS: ${{ inputs.implementations }}
       BENCH_OPTIONS: ${{ inputs.options }}
       BENCH_PYTHON: ${{ inputs.python }}
@@ -29,28 +57,45 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v4
-      - name: Configure output directory
-        run: echo "INTENT_BENCH_OUTPUT_ROOT=$RUNNER_TEMP/intent-bench/output" >> "$GITHUB_ENV"
-      - name: Install Bench in the selected execution environment
+      - name: Configure XDG state output root
+        run: echo "INTENT_BENCH_OUTPUT_ROOT=$RUNNER_TEMP/intent-bench" >> "$GITHUB_ENV"
+      - name: Install Intent-Bench in-place
         run: |
           mkdir -p "$INTENT_BENCH_OUTPUT_ROOT/build/source" "$INTENT_BENCH_OUTPUT_ROOT/work/tmp"
           rsync -a --exclude=.git --exclude=output ./ "$INTENT_BENCH_OUTPUT_ROOT/build/source/"
           TMPDIR="$INTENT_BENCH_OUTPUT_ROOT/work/tmp" "$BENCH_PYTHON" -m pip install --no-deps "$INTENT_BENCH_OUTPUT_ROOT/build/source"
-      - name: Run explicit device checks
+      - name: Run suite in-place on target hardware
         run: |
           "$BENCH_PYTHON" - <<'PY'
-          import json, os
+          import json
+          import os
           from intent_bench.cli import main
-          args=['run','--suite',os.environ['BENCH_SUITE'],'--check-only','--threads','8',
-                '--output',os.environ['INTENT_BENCH_OUTPUT_ROOT']+'/latest/device-check']
-          for option,key in [('--impl','BENCH_IMPLS'),('--intent-root','INTENT_ROOT'),('--compiler','INTENT_COMPILER')]:
-              if os.environ[key]:args.extend([option,os.environ[key]])
-          for key,value in json.loads(os.environ['BENCH_OPTIONS']).items():
-              args.extend(['--option',key+'='+json.dumps(value)])
+
+          args = [
+              "run",
+              "--suite",
+              os.environ["BENCH_SUITE"],
+              "--device",
+              os.environ["BENCH_DEVICE"],
+              "--threads",
+              "8",
+          ]
+          if os.environ.get("BENCH_MODE") == "check-only":
+              args.append("--check-only")
+          for flag, env_key in (
+              ("--impl", "BENCH_IMPLS"),
+              ("--intent-root", "INTENT_ROOT"),
+              ("--compiler", "INTENT_COMPILER"),
+          ):
+              val = os.environ.get(env_key, "").strip()
+              if val:
+                  args.extend([flag, val])
+          for key, value in json.loads(os.environ.get("BENCH_OPTIONS") or "{}").items():
+              args.extend(["--option", f"{key}={json.dumps(value)}"])
           raise SystemExit(main(args))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: device-check-results
-          path: ${{ runner.temp }}/intent-bench/output/latest/device-check
+          name: bench-${{ matrix.label }}
+          path: ${{ runner.temp }}/intent-bench/runs/
