@@ -45,6 +45,15 @@ intent-bench run softmax \
   --option '{"compilerinfra":{"semantic_tier":"approximate_div"}}'
 ```
 
+### SG2044 / riscv64 hosts
+
+On SG2044 (`riscv64`, glibc ≥2.38, Python 3.10–3.11), upgrade `pip` to `>=24.2` first so `pip` matches `manylinux_2_38_riscv64`, then install `triton-weft` (`weft-core`) and `intentdsl-bench` directly from PyPI:
+
+```sh
+python -m pip install -U "pip>=24.2"
+python -m pip install triton-weft intentdsl-bench
+```
+
 The output root defaults to the XDG state path (`${XDG_STATE_HOME:-~/.local/state}/intent-bench`) and can be overridden via `INTENT_BENCH_OUTPUT_ROOT`, `--output-root` or `output_root` in `~/.config/intent-bench/config.json`. Implementations
 are explicit. A baseline must be selected and is independent of the numerical oracle.
 Both Intent GPU backends can share one native baseline. Torch and framework wrappers
