@@ -34,9 +34,7 @@ def validate_request(request, directory, rows):
             transport="local",
             host=None,
             python=None,
-            output_root=Path(environment.remote_output_root)
-            if workspace.transport == "ssh"
-            else output_root(environment.output_root),
+            output_root=output_root(environment.output_root),
         )
         oracle_request = replace(request, workload=workload, environment=local, oracle_environment=None, output=None)
         (workspace.local / "request.json").write_text(json.dumps(oracle_request.record()))
