@@ -251,6 +251,8 @@ def _prepare_aten_row(name: str, cpu_mode: str, case, data, env):
         device = "cpu" if cpu else "cuda:0"
     if (device == "cpu") != cpu:
         raise EnvironmentUnavailable(f"reference does not target {device}")
+    if cpu:
+        torch.set_num_threads(env.threads)
     if device.startswith("mlu:"):
         import torch_mlu  # noqa: F401
 
@@ -303,6 +305,7 @@ def _prepare_flash_cpu_backward(case, data, env):
 
     if env.device not in ("cpu", "auto"):
         raise EnvironmentUnavailable("ATen CPU flash backward requires CPU input")
+    torch.set_num_threads(env.threads)
     args = getattr(data, "arguments", data)
     tensors_cpu = tuple(
         x.to("cpu") if isinstance(x, torch.Tensor) else torch.as_tensor(x, device="cpu")
