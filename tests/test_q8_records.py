@@ -37,19 +37,19 @@ def test_packed_host_argument_matches_ggml(ggml_blocks, tmp_path):
     if not os.getenv("INTENTDSL_LIBRARY"):
         pytest.skip("requires an installed CPU product")
     import intentdsl
-    from intentdsl import examples
+    from intent_bench.intent_examples import load_intent_examples
 
     x, reference = ggml_blocks
     records = np.zeros((1, len(x), 144), np.uint8)
-    kernel = intentdsl.jit(examples.q4_projection, backend="mojo")
+    kernel = intentdsl.jit(load_intent_examples().q4_projection, backend="mojo")
     with kernel.compilation_target(records, x) as compiler:
         emitted, _ = compiler.compile_runtime(compiler.root_ir(kernel.source), exit="mojo")
     # Observe the physical argument at the host/task ABI. The floating dot
     # result alone cannot distinguish two records with opposite scale and codes.
     host = tmp_path / "entry.c"
     host.write_text(json.loads(emitted)["host"] +
-                    f"\nvoid intent_panel(void *w, void *packed, void *out, int64_t m, int64_t n)"
-                    f" {{ memcpy(out, packed, {reference.nbytes}); }}\n")
+                    f"\nint32_t intent_panel(void *w, void *packed, void *out, int64_t m, int64_t n)"
+                    f" {{ memcpy(out, packed, {reference.nbytes}); return 0; }}\n")
     library = tmp_path / "entry.so"
     subprocess.run(["cc", "-O3", "-fopenmp", "-shared", "-fPIC", host, "-o", library], check=True)
     entry = ctypes.CDLL(str(library)).intent_entry
