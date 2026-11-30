@@ -269,8 +269,12 @@ def _infer_target_lang(path: Path, text: str) -> str:
         return "en"
     if path.name.endswith((".zh-CN.md", ".zh.md")):
         return "zh"
-    head = text[:400]
-    if "当前五出口同语义计分板" in text or any("\u4e00" <= ch <= "\u9fff" for ch in head):
+    if "Current five-exit same-semantics scoreboard" in text:
+        return "en"
+    if "当前五出口同语义计分板" in text:
+        return "zh"
+    first_heading = next((ln for ln in text.splitlines() if ln.startswith("#")), "")
+    if any("\u4e00" <= ch <= "\u9fff" for ch in first_heading):
         return "zh"
     return "en"
 

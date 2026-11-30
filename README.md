@@ -159,16 +159,18 @@ reset、compile、synchronize、close、native_measure。
 参数绑定和输出分配在 prepare；编译在 compile；所有必需 kernel 在 launch。
 设备 SDK 由被选择的实现延迟导入。
 
-向套件扩展正式组件时，先通过 `compilerinfra-agent` 查询登记位置与出口联表，并遵守单点生长规则（完整说明见 `compilerinfra` 的 [doc/bench.md](https://github.com/Tianchen-ai/compilerinfra/blob/main/doc/bench.md)，数值判据入口见上文与 [docs/numerics.md](docs/numerics.md)）：
+向套件扩展正式组件时，先通过 `compilerinfra-dev` 走一遍入口查询（定位真实单元、可用设备、同设备参照与 `reproduce` 复现命令），并遵守单点生长规则（完整说明见 `compilerinfra` 的 [doc/bench.md](https://github.com/Tianchen-ai/compilerinfra/blob/main/doc/bench.md)，数值判据入口见上文与 [docs/numerics.md](docs/numerics.md)）：
 
 ```sh
-compilerinfra-agent --workspace ../compilerinfra/projects/intentdsl bench-list '{"exit": "triton"}'
-compilerinfra-agent --workspace ../compilerinfra/projects/intentdsl bench-describe <workload>
+compilerinfra-dev --workspace ../compilerinfra/projects/intentdsl layout
+compilerinfra-dev --workspace ../compilerinfra/projects/intentdsl doctor
+compilerinfra-dev --workspace ../compilerinfra/projects/intentdsl bench-list '{"exit": "triton"}'
+compilerinfra-dev --workspace ../compilerinfra/projects/intentdsl bench-describe softmax
 ```
 
 - **新增出口**：只改产品仓 `exits/<exit>/`（声明 `device_kind`）。
 - **新增设备**：只改骨架 `compilerinfra/bench/compilerinfra_bench/devices/<kind>.py`。
-- **新增参照实现**：只改本仓 `src/intent_bench/providers/<lib>.py`。
+- **新增参照实现**：`ReferenceProvider` 登记在本仓 `src/intent_bench/providers/<lib>.py`，带许可证的上游参照源码归入 `src/intent_bench/references/<upstream>/`（含 `LICENSE`）。
 - **新增 workload**：作者程序放入产品仓 `examples/<domain>/`，Bench 侧只改本仓 `src/intent_bench/workloads/<domain>.py`（禁止新增 `group8` 等批次命名文件）。
 
 对比已有结果使用 `compare`，重建报告使用 `report`。
