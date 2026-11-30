@@ -412,6 +412,14 @@ def test_declarative_strongest_reference_selection():
     assert by_impl["aten:cpu"] == "eager"
     assert by_impl["torch"] == "eager"
 
+    # Non-primary semantic tiers (parallel_decay on retention_recurrence, welford on program/layer_norm) stay excluded.
+    ret_cuda = {c["implementation"] for c in scoreboard_candidates_for("group7/retention_recurrence", device_kind="cuda")}
+    assert "torch" not in ret_cuda
+    assert {"aten:source", "inductor"}.issubset(ret_cuda)
+    ln_cpu = {c["implementation"] for c in scoreboard_candidates_for("program/layer_norm", device_kind="cpu")}
+    assert "torch" not in ln_cpu and "ggml" not in ln_cpu and "aten:cpu" not in ln_cpu
+    assert {"mojo", "aten:source", "inductor"}.issubset(ln_cpu)
+
     # 2. Primary baseline picks fastest across compiled/library/eager; eager stays auxiliary.
     v2_rounds = ([13000.0, 13050.0, 13100.0, 13050.0],) * 3
     sel = select_strongest_reference(

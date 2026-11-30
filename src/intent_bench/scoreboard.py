@@ -77,9 +77,14 @@ def scoreboard_candidates_for(
         case_name=case_name,
     )
     seen = {c["implementation"] for c in candidates}
+    claimed_for_tags = {claim.implementation for _, claim in prov.claims_for(tags)}
     registered_impls = decl.metadata.get("implementations", ()) if decl is not None else ()
     for impl_name in registered_impls:
-        if impl_name in seen or impl_name.startswith(("intent", "reference:", "oracle")):
+        if (
+            impl_name in seen
+            or impl_name in claimed_for_tags
+            or impl_name.startswith(("intent", "reference:", "oracle"))
+        ):
             continue
         info = prov.describe_implementation(impl_name)
         if info is not None and device_kind in info.get("device_kinds", ()):
