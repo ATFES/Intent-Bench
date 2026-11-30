@@ -38,6 +38,13 @@ def main(argv=None):
     report = commands.add_parser("report")
     report.add_argument("run")
     report.add_argument("--output",type=Path)
+    sb_cmd = commands.add_parser("scoreboard",help="Maintain scoreboard summaries and README sync blocks")
+    sb_sub = sb_cmd.add_subparsers(dest="scoreboard_action",required=True)
+    sb_sync = sb_sub.add_parser("sync-readme",help="Refresh marked scoreboard summary blocks in README files from CSV")
+    sb_sync.add_argument("--csv",type=Path,required=True)
+    sb_sync.add_argument("--readme",type=Path,action="append",required=True)
+    sb_sync.add_argument("--md-link",default="doc/plan/v0.6-semantics.md")
+    sb_sync.add_argument("--csv-link",default="doc/plan/v0.6-semantics.csv")
     experiment = commands.add_parser("experiment",help="Explicit paper and Agent protocols")
     experiment.add_argument("protocol",choices=("agent","paper"))
     run = commands.add_parser("run")
@@ -116,6 +123,11 @@ def main(argv=None):
         output = args.output or (path/"report.html" if path.is_dir() else path.with_suffix(".html"))
         results.write_html(results.read(path),output,source=path/"results.json" if path.is_dir() else path)
         print(output.resolve())
+        return 0
+    if args.command == "scoreboard":
+        from .scoreboard import sync_readme_scoreboard_blocks
+        out = sync_readme_scoreboard_blocks(args.csv,args.readme,md_link=args.md_link,csv_link=args.csv_link)
+        print(json.dumps(out,indent=2,ensure_ascii=False))
         return 0
     from .environments import load_environment
     env = load_environment(args.env,device=args.device,threads=args.threads,compiler=args.compiler,

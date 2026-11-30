@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import json
+from pathlib import Path
+import re
 from typing import Any, Mapping, Sequence
 
 from compilerinfra_bench import (
@@ -50,6 +53,8 @@ def infer_semantic_tier(mode: str, case_name: str) -> str:
     """Map scoreboard row mode / case to declarative `SemanticTier.tier`."""
     if case_name == "subnormal_ftz":
         return "subnormal_ftz"
+    if "approximate_div" in mode or "fastmath<arcp,afn>" in mode or "归一化" in mode:
+        return "approximate_div"
     if "SDPA" in mode or "afn" in mode:
         return "sdpa"
     return "default"
@@ -200,3 +205,133 @@ def evaluate_scoreboard_row(
         other_us=other_us,
     )
     return sel, row
+
+
+SCOREBOARD_README_START = "<!-- SCOREBOARD-SUMMARY:START -->"
+SCOREBOARD_README_END = "<!-- SCOREBOARD-SUMMARY:END -->"
+
+_EXIT_DISPLAY_META: tuple[tuple[str, str, str], ...] = (
+    ("triton", "Triton", "RTX 5090 D"),
+    ("cutile", "cuTile", "RTX 5090 D"),
+    ("bangc", "BANG C", "MLU370"),
+    ("mojo", "Mojo", "Xeon 8470Q"),
+    ("weft", "Weft", "Xeon 8470Q"),
+)
+
+
+def summarize_scoreboard_csv(csv_path: Path | str) -> dict[str, Any]:
+    """Aggregate faster / tied / slower / unpaired counts from a scoreboard CSV."""
+    with Path(csv_path).open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    by_exit: dict[str, dict[str, int]] = {}
+    for row in rows:
+        ex = row["exit"]
+        bucket = by_exit.setdefault(ex, {"快": 0, "平": 0, "慢": 0, "无有效对照": 0})
+        cls = row.get("classification", "")
+        if cls in ("快", "平", "慢"):
+            bucket[cls] += 1
+        else:
+            bucket["无有效对照"] += 1
+    totals = {k: sum(b[k] for b in by_exit.values()) for k in ("快", "平", "慢", "无有效对照")}
+    total_calls = sum(totals.values())
+    paired_calls = totals["快"] + totals["平"] + totals["慢"]
+    return {
+        "total_calls": total_calls,
+        "paired_calls": paired_calls,
+        "totals": totals,
+        "by_exit": by_exit,
+    }
+
+
+def render_readme_scoreboard_summary(
+    summary: Mapping[str, Any],
+    *,
+    lang: str = "en",
+    md_link: str = "doc/plan/v0.6-semantics.md",
+    csv_link: str = "doc/plan/v0.6-semantics.csv",
+) -> str:
+    """Render the marked README scoreboard summary paragraph and per-exit table."""
+    totals = summary["totals"]
+    by_exit = summary["by_exit"]
+    total_calls = summary["total_calls"]
+    paired = summary["paired_calls"]
+    fast, tied, slow, unp = totals["快"], totals["平"], totals["慢"], totals["无有效对照"]
+
+    ordered_exits = [m for m in _EXIT_DISPLAY_META if m[0] in by_exit]
+    known = {m[0] for m in ordered_exits}
+    for ex in by_exit:
+        if ex not in known:
+            ordered_exits.append((ex, ex, "—"))
+
+    if lang == "zh":
+        para = (
+            f"在 RTX 5090 D、Xeon 8470Q 与 MLU370 上，[同语义计分板]({md_link})（[逐行 CSV]({csv_link})）覆盖 "
+            f"**{total_calls} 项完整调用**，其中 **{paired} 项**具有同设备、同数值口径参照："
+            f"**{fast} 快、{tied} 平、{slow} 慢**（按三轮交错测量的四分位离散度判定；另有 **{unp} 项**位于 MLU370，"
+            "因 CNNL / `torch_mlu` 缺少 BF16、FP8、INT32 输出或设备端线性代数原语而无同语义设备对照）。"
+            "主对照统一取同设备上最快的成熟实现（包括 Inductor、库 kernel 与 eager），且候选与编译输出均须通过数值判据；"
+            f"逐项对比与回退说明见 [v0.6-semantics.md]({md_link})。"
+        )
+        lines = [
+            para,
+            "",
+            "| 出口 | 设备 | 快 | 平 | 慢 | 无有效对照 |",
+            "|---|---|---:|---:|---:|---:|",
+        ]
+    else:
+        para = (
+            f"Across RTX 5090 D, Xeon 8470Q, and MLU370, the [same-semantics scoreboard]({md_link}) "
+            f"([per-row CSV]({csv_link})) evaluates **{total_calls} complete calls**, of which **{paired}** "
+            f"have a same-device reference under matching numerical semantics: **{fast} faster, {tied} tied, and {slow} slower** "
+            f"(classified from the interquartile spread across three interleaved rounds; the remaining **{unp}** rows on MLU370 "
+            "have no same-semantics device reference because CNNL/`torch_mlu` lacks BF16, FP8, INT32-output, or device linear-algebra primitives). "
+            "Each row's primary baseline is the fastest mature implementation available on the same device—including Inductor (`torch.compile`), "
+            f"library kernels, and eager execution—with every candidate required to pass the numerical criteria; see [v0.6-semantics.md]({md_link}) for details."
+        )
+        lines = [
+            para,
+            "",
+            "| Exit | Device | Faster | Tied | Slower | Unpaired |",
+            "|---|---|---:|---:|---:|---:|",
+        ]
+    for ex_key, label, dev_label in ordered_exits:
+        b = by_exit[ex_key]
+        lines.append(f"| {label} | {dev_label} | {b['快']} | {b['平']} | {b['慢']} | {b['无有效对照']} |")
+    return "\n".join(lines)
+
+
+def sync_readme_scoreboard_blocks(
+    csv_path: Path | str,
+    readme_paths: Sequence[Path | str],
+    *,
+    md_link: str = "doc/plan/v0.6-semantics.md",
+    csv_link: str = "doc/plan/v0.6-semantics.csv",
+) -> dict[str, Any]:
+    """Refresh `<!-- SCOREBOARD-SUMMARY:START/END -->` blocks in README files from `csv_path`."""
+    summary = summarize_scoreboard_csv(csv_path)
+    pattern = re.compile(
+        re.escape(SCOREBOARD_README_START) + r".*?" + re.escape(SCOREBOARD_README_END),
+        flags=re.DOTALL,
+    )
+    updated: list[str] = []
+    for raw_path in readme_paths:
+        path = Path(raw_path)
+        text = path.read_text(encoding="utf-8")
+        if not pattern.search(text):
+            raise ValueError(f"Missing {SCOREBOARD_README_START} ... {SCOREBOARD_README_END} markers in {path}")
+        is_zh = path.name.endswith((".zh-CN.md", ".zh.md")) or "当前五出口同语义计分板" in text
+        block = (
+            f"{SCOREBOARD_README_START}\n"
+            + render_readme_scoreboard_summary(
+                summary,
+                lang="zh" if is_zh else "en",
+                md_link=md_link,
+                csv_link=csv_link,
+            )
+            + f"\n{SCOREBOARD_README_END}"
+        )
+        new_text = pattern.sub(lambda _m: block, text, count=1)
+        if new_text != text:
+            path.write_text(new_text, encoding="utf-8")
+            updated.append(str(path))
+    return {"summary": summary, "updated": updated}

@@ -458,3 +458,60 @@ def test_declarative_strongest_reference_selection():
     assert "cnas cannot load .mlisa" in sel_fb.compiled_note
 
 
+def test_mlu_softmax_approximate_div_tier_and_readme_sync(tmp_path):
+    import csv
+    from intent_bench.implementations.v2_program import resolve_variant_symbol
+    from intent_bench.model import Environment
+    from intent_bench.scoreboard import (
+        SCOREBOARD_FIELDS,
+        SCOREBOARD_README_END,
+        SCOREBOARD_README_START,
+        infer_semantic_tier,
+        scoreboard_candidates_for,
+        sync_readme_scoreboard_blocks,
+    )
+
+    # 1. MLU default tier (strict RN) selects aten:source and excludes non-RN CNNL/torch.
+    mlu_def_row = {c["implementation"] for c in scoreboard_candidates_for("softmax", device_kind="mlu", tier="default")}
+    assert "aten:source" in mlu_def_row
+    assert "cnnl" not in mlu_def_row
+    mlu_def_prog = {c["implementation"] for c in scoreboard_candidates_for("program/softmax", device_kind="mlu", tier="default")}
+    assert "aten:source" in mlu_def_prog
+    assert "cnnl" not in mlu_def_prog and "torch" not in mlu_def_prog
+
+    # 2. MLU approximate_div tier pairs CNNL with softmax_approximate_div / softmax_f32_approximate_div.
+    mode_str = "归一化商 fastmath<arcp,afn>；u10 exp，IEEE 次正规数"
+    assert infer_semantic_tier(mode_str, "64x1024-float16") == "approximate_div"
+    mlu_app_row = {c["implementation"] for c in scoreboard_candidates_for("softmax", device_kind="mlu", tier="approximate_div")}
+    assert "cnnl" in mlu_app_row
+    env_app = Environment(device="mlu:0", options={"compilerinfra": {"semantic_tier": "approximate_div"}})
+    assert resolve_variant_symbol("softmax", "softmax", env=env_app, device="mlu:0") == "softmax_approximate_div"
+    assert resolve_variant_symbol("softmax", "softmax_f32", env=env_app, device="mlu:0") == "softmax_f32_approximate_div"
+    assert resolve_variant_symbol("program/softmax", "softmax", env=env_app, device="mlu:0") == "softmax_approximate_div"
+
+    # CPU and CUDA candidates remain unchanged.
+    cuda_row = {c["implementation"] for c in scoreboard_candidates_for("softmax", device_kind="cuda", tier="default")}
+    assert {"inductor", "triton", "cutile", "torch", "aten:source"}.issubset(cuda_row)
+
+    # 3. Marked README blocks refresh automatically from scoreboard CSV.
+    csv_file = tmp_path / "sb.csv"
+    with csv_file.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(SCOREBOARD_FIELDS))
+        writer.writeheader()
+        for ex, dev, cls in [("triton", "5090d", "快"), ("bangc", "mlu370", "无有效对照")]:
+            row = {k: "" for k in SCOREBOARD_FIELDS}
+            row.update(device=dev, exit=ex, workload="softmax", case="author", classification=cls)
+            writer.writerow(row)
+    en_md = tmp_path / "README.md"
+    zh_md = tmp_path / "README.zh-CN.md"
+    en_md.write_text(f"# Title\n{SCOREBOARD_README_START}\nold\n{SCOREBOARD_README_END}\nFooter\n", encoding="utf-8")
+    zh_md.write_text(f"# 标题\n### 当前五出口同语义计分板\n{SCOREBOARD_README_START}\n旧\n{SCOREBOARD_README_END}\n尾\n", encoding="utf-8")
+    res = sync_readme_scoreboard_blocks(csv_file, [en_md, zh_md])
+    assert len(res["updated"]) == 2
+    assert "**2 complete calls**" in en_md.read_text(encoding="utf-8")
+    assert "Footer" in en_md.read_text(encoding="utf-8")
+    assert "**2 项完整调用**" in zh_md.read_text(encoding="utf-8")
+    assert "尾" in zh_md.read_text(encoding="utf-8")
+
+
+
