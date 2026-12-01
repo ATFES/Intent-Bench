@@ -254,9 +254,18 @@ def _prepare_layer_norm_backward_cpu(case, data, env):
 
 def _prepare_layer_norm_backward_device(case, data, env):
     import torch
+    from ..mlu_capabilities import check_mlu_reference_capability
 
     device = env.device
     if device.startswith("mlu:"):
+        check_mlu_reference_capability(
+            "corpus/mojo/layer_norm_backward",
+            implementation="aten:accelerator",
+            device=device,
+            env=env,
+            inputs=data,
+            case=case,
+        )
         import torch_mlu  # noqa: F401
     elif not device.startswith("cuda"):
         raise EnvironmentUnavailable("the native accelerator implementation requires a CUDA or MLU device")
@@ -318,6 +327,22 @@ def _prepare_aten_row(name: str, cpu_mode: str, case, data, env):
         raise EnvironmentUnavailable(f"reference does not target {device}")
     if cpu:
         torch.set_num_threads(env.threads)
+    impl_label = (
+        "aten:source"
+        if cpu_mode == "source"
+        else ("aten:cpu" if cpu_mode == "cpu" else "aten:accelerator")
+    )
+    if device.startswith("mlu"):
+        from ..mlu_capabilities import check_mlu_reference_capability
+
+        check_mlu_reference_capability(
+            name,
+            implementation=impl_label,
+            device=device,
+            env=env,
+            inputs=data,
+            case=case,
+        )
     if device.startswith("mlu:"):
         import torch_mlu  # noqa: F401
 
@@ -331,11 +356,14 @@ def _prepare_aten_row(name: str, cpu_mode: str, case, data, env):
 
     def move(x):
         if isinstance(x, torch.Tensor):
+            if device.startswith("mlu") and x.dtype == torch.bfloat16:
+                return x.contiguous().view(torch.int16).to(device).view(torch.bfloat16)
             return x.to(device)
         if not hasattr(x, "shape"):
             return x
         if x.dtype.name == "bfloat16":
-            return torch.from_numpy(x.view("uint16")).view(torch.bfloat16).to(device)
+            raw_i16 = torch.from_numpy(x.view("uint16")).to(torch.int16)
+            return raw_i16.to(device).view(torch.bfloat16)
         return torch.as_tensor(x, device=device)
 
     moved = tuple(move(x) for x in args)
@@ -361,6 +389,15 @@ def _prepare_aten_row(name: str, cpu_mode: str, case, data, env):
     call = attach_device_call(call)
     if device.startswith("cuda"):
         call.result = lambda: map_leaves(state["output"], lambda x: x.cpu())
+    elif device.startswith("mlu"):
+        call.result = lambda: map_leaves(
+            state["output"],
+            lambda x: (
+                x.contiguous().view(torch.int16).cpu().view(torch.bfloat16)
+                if isinstance(x, torch.Tensor) and x.dtype == torch.bfloat16
+                else (x.cpu() if isinstance(x, torch.Tensor) else x)
+            ),
+        )
     return call
 
 
@@ -563,7 +600,7 @@ PROVIDER = ReferenceProvider(
             group7_claim(
                 name,
                 "torch",
-                ("cpu", "cuda") if name == "triangular_solve" else ("cpu", "cuda", "mlu"),
+                ("cpu", "cuda", "mlu"),
                 semantic_tiers=_tiers("group7/" + name, "torch"),
             )
             for name in _ALL_GROUP7
@@ -582,7 +619,7 @@ PROVIDER = ReferenceProvider(
             program_claim(
                 name,
                 "torch",
-                ("cpu", "cuda") if name == "cholesky" else ("cpu", "cuda", "mlu"),
+                ("cpu", "cuda", "mlu"),
                 desc,
                 semantic_tiers=_tiers("program/" + name, "torch"),
             )

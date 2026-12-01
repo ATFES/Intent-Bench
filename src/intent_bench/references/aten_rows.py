@@ -261,8 +261,52 @@ def row_attention(kind, q, k, v, *parameters):
     return out
 
 
+def mlu_bf16_expert_projection(x, offsets, routes, weights):
+    """Cast-free BF16 routed expert projection using raw-bit integer gather/scatter and native BF16 matmul.
+
+    On MLU370 (`mtp_372`), CNNL supports BF16 in `cnnlMatMul_v2` (with FP32 accumulation)
+    and integer `gather`/`scatter_`, whereas BF16 `cast`, `fill`, `where`, and `scatter`
+    are MLU500+ only. Reinterpreting contiguous BF16 rows as 32-bit/16-bit integers preserves
+    every payload bit across gather and scatter without invoking any BF16 cast/elementwise op.
+    """
+    import torch
+
+    tokens, hidden = x.shape
+    experts, out_dim, _ = weights.shape
+    m = routes.numel()
+    top_k = m // tokens
+    x_c = x if x.is_contiguous() else x.contiguous()
+    routes_i64 = routes.to(torch.int64)
+    token_ids = torch.div(routes_i64, top_k, rounding_mode="floor")
+
+    in_word = torch.int32 if (hidden % 2 == 0) else torch.int16
+    in_cols = hidden // 2 if in_word is torch.int32 else hidden
+    x_bits = x_c.view(in_word)
+    routed_bits = torch.gather(x_bits, 0, token_ids.unsqueeze(1).expand(m, in_cols))
+    x_routed = routed_bits.view(torch.bfloat16)
+
+    out_word = torch.int32 if (out_dim % 2 == 0) else torch.int16
+    out_cols = out_dim // 2 if out_word is torch.int32 else out_dim
+    proj_bits = torch.empty((m, out_cols), dtype=out_word, device=x.device)
+    proj_sorted = proj_bits.view(torch.bfloat16)
+
+    bounds = offsets.detach().cpu().tolist()
+    for e in range(experts):
+        begin, end = int(bounds[e]), int(bounds[e + 1])
+        if end > begin:
+            torch.mm(x_routed[begin:end], weights[e].transpose(0, 1), out=proj_sorted[begin:end])
+
+    out_bits = torch.empty((m, out_cols), dtype=out_word, device=x.device)
+    if m > 0 and out_cols > 0:
+        out_bits.scatter_(0, routes_i64.unsqueeze(1).expand(m, out_cols), proj_bits)
+    return out_bits.view(torch.bfloat16).view(tokens, top_k, out_dim)
+
+
 def expert_projection(x, offsets, routes, weights):
     import torch
+
+    if x.device.type == "mlu" and x.dtype == torch.bfloat16:
+        return mlu_bf16_expert_projection(x, offsets, routes, weights)
 
     m = routes.numel()
     top_k = m // x.shape[0]

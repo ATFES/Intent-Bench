@@ -127,6 +127,17 @@ def prepare_pytorch_group7(name: str, impl: str, case, data, env):
     from ..workloads.quantization import AWQ_SHIFTS, E2M1_TABLE
 
     device = resolve_backend_device(env, impl, tags=("group7/" + name,))
+    if device.startswith("mlu"):
+        from ..mlu_capabilities import check_mlu_reference_capability
+
+        check_mlu_reference_capability(
+            "group7/" + name,
+            implementation=impl,
+            device=device,
+            env=env,
+            inputs=data,
+            case=case,
+        )
     if device == "cpu":
         torch.set_num_threads(env.threads)
     args = transfer_tensors(data, device)
@@ -707,6 +718,17 @@ def prepare_aten_row_inductor(name: str, case, data, env):
     from ..references import aten_rows
 
     device = resolve_backend_device(env, "inductor", tags=(name,))
+    if device.startswith("mlu"):
+        from ..mlu_capabilities import check_mlu_reference_capability
+
+        check_mlu_reference_capability(
+            name,
+            implementation="inductor",
+            device=device,
+            env=env,
+            inputs=data,
+            case=case,
+        )
     if device == "cpu":
         torch.set_num_threads(env.threads)
     if device.startswith("mlu:"):
@@ -779,6 +801,18 @@ def prepare_oracle_pytorch(impl: str, case, data, env, *, oracle, tags: Sequence
     from ..workloads._domain_common import transfer_tensors
 
     device = resolve_backend_device(env, impl, tags=tags)
+    if device.startswith("mlu"):
+        from ..mlu_capabilities import check_mlu_reference_capability
+
+        workload_tag = next((t for t in tags if not t.endswith(":oracle")), tags[0] if tags else "oracle")
+        check_mlu_reference_capability(
+            workload_tag,
+            implementation=impl,
+            device=device,
+            env=env,
+            inputs=data,
+            case=case,
+        )
     if device == "cpu":
         torch.set_num_threads(env.threads)
     args = transfer_tensors(data, device)

@@ -83,6 +83,16 @@ def _q4_reference(values, env, implementation):
 
 
 def prepare_program_reference(name, values, env, implementation="torch", *, allow_subnormal_ftz=False):
+    if implementation != "oracle" and getattr(env, "device", "").startswith("mlu"):
+        from ..mlu_capabilities import check_mlu_reference_capability
+
+        check_mlu_reference_capability(
+            "program/" + name,
+            implementation=implementation,
+            device=env.device,
+            env=env,
+            inputs=values,
+        )
     if implementation == "inductor" and name != "q4_projection":
         import torch
         from ..providers._common import attach_inductor_warmup, compile_with_inductor
