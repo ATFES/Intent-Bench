@@ -1,6 +1,6 @@
 # IntentDSL Bench
 
-<!-- SCOREBOARD-INLINE:START -->The five-exit same-semantics scoreboard covers **367** full calls (**348** matched on the same device: **197 faster, 131 tied, 20 slower**, plus **19** without a same-semantics device reference, benchmarked against the fastest mature same-device implementation). [Measurements and hardware](https://github.com/Tianchen-ai/Intent/blob/main/doc/scoreboard.en.md)<!-- SCOREBOARD-INLINE:END -->
+<!-- SCOREBOARD-INLINE:START -->The five-exit same-semantics scoreboard covers **367** full calls (**348** matched on the same device: **200 faster, 126 tied, 22 slower**, plus **19** without a same-semantics device reference, benchmarked against the fastest mature same-device implementation). [Measurements and hardware](https://github.com/Tianchen-ai/Intent/blob/main/doc/scoreboard.en.md)<!-- SCOREBOARD-INLINE:END -->
 
 Independent operator correctness and performance comparisons. [中文](README.md) · [Attribution](THIRD_PARTY.md)
 
