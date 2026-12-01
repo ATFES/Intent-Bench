@@ -88,7 +88,12 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
         from ..providers._common import attach_inductor_warmup, compile_with_inductor
         from ..providers.torch_aten import _PROGRAM_ATEN_SOURCE
 
-        base_impl = "aten:source" if name in _PROGRAM_ATEN_SOURCE else "torch"
+        _VECTORIZED_INDUCTOR_TORCH = {"paged_decode", "causal_linear_attention", "gated_delta"}
+        base_impl = (
+            "torch"
+            if name in _VECTORIZED_INDUCTOR_TORCH
+            else ("aten:source" if name in _PROGRAM_ATEN_SOURCE else "torch")
+        )
         if env.device in ("cpu", "auto"):
             torch.set_num_threads(env.threads)
         call = prepare_program_reference(

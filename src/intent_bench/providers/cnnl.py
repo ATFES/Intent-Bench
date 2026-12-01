@@ -18,6 +18,13 @@ _SOFTMAX_NOTE = (
 
 _PROGRAM_SOFTMAX_TIERS = (
     SemanticTier(
+        tier="default",
+        implementation="cnnl",
+        device_kinds=("mlu",),
+        scoreboard_primary=True,
+        note="Native CNNL softmax on MLU; eligibility determined by numerical verification",
+    ),
+    SemanticTier(
         tier="approximate_div",
         implementation="cnnl",
         device_kinds=("mlu",),
@@ -28,6 +35,13 @@ _PROGRAM_SOFTMAX_TIERS = (
 )
 
 _ROW_SOFTMAX_TIERS = (
+    SemanticTier(
+        tier="default",
+        implementation="cnnl",
+        device_kinds=("mlu",),
+        scoreboard_primary=True,
+        note="Native CNNL softmax on MLU; eligibility determined by numerical verification",
+    ),
     SemanticTier(
         tier="approximate_div",
         implementation="cnnl",

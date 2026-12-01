@@ -247,6 +247,12 @@ def _oracle(name, case, data):
             z_u4[:, :, lane] = ((qz_u32 >> np.uint32(sh)) & np.uint32(0xF)).astype(np.int32)
         w_u4 = w_u4.reshape(g, group_size, n)
         z_u4 = z_u4.reshape(g, 1, n)
+        if is_fp64:
+            scales_f64 = scales_t.detach().cpu().to(torch.float64).numpy()
+            w_f64 = (w_u4 - z_u4).astype(np.float64) * scales_f64[:, None, :]
+            x_f64 = x_t.detach().cpu().to(torch.float64).numpy()
+            res64 = np.einsum("mk,kn->mn", x_f64, w_f64.reshape(k, n), dtype=np.float64)
+            return torch.from_numpy(res64).to(x_t.device)
         w_f16 = ((w_u4 - z_u4).astype(np.float32) * scales_np[:, None, :].astype(np.float32)).astype(np.float16)
         w_mat = torch.from_numpy(w_f16.reshape(k, n)).to(x_t.device)
         return (x_t.float() @ w_mat.float()).to(torch.float16)

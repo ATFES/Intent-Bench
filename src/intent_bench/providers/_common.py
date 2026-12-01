@@ -719,7 +719,7 @@ def prepare_aten_row_inductor(name: str, case, data, env):
         args = (data["indices"],)
     else:
         args = getattr(data, "arguments", data)
-        spec = aten_rows.ROW_FUNCTIONS[name]
+        spec = aten_rows.INDUCTOR_ROW_FUNCTIONS.get(name, aten_rows.ROW_FUNCTIONS[name])
         function = getattr(cpu_runtime, spec) if isinstance(spec, str) else spec
 
     def move(x):
@@ -735,12 +735,21 @@ def prepare_aten_row_inductor(name: str, case, data, env):
     tensor_mask = tuple(isinstance(x, torch.Tensor) for x in moved)
     tensor_args = tuple(x for x, is_t in zip(moved, tensor_mask) if is_t)
 
+    import types
+
     def eager_tensors(*t_args):
         it = iter(t_args)
         full = tuple(next(it) if is_t else orig for orig, is_t in zip(moved, tensor_mask))
         return function(*full)
 
-    compiled = compile_with_inductor(eager_tensors)
+    fresh_eager = types.FunctionType(
+        eager_tensors.__code__.replace(),
+        eager_tensors.__globals__,
+        f"inductor_row_{name}",
+        eager_tensors.__defaults__,
+        eager_tensors.__closure__,
+    )
+    compiled = compile_with_inductor(fresh_eager)
     state: dict[str, Any] = {}
 
     def run():
@@ -777,12 +786,25 @@ def prepare_oracle_pytorch(impl: str, case, data, env, *, oracle, tags: Sequence
     tensor_mask = tuple(isinstance(x, torch.Tensor) for x in args)
     tensor_args = tuple(x for x, is_t in zip(args, tensor_mask) if is_t)
 
+    import types
+
     def eager_tensors(*moved_tensors):
         it = iter(moved_tensors)
         full = tuple(next(it) if is_t else orig for orig, is_t in zip(args, tensor_mask))
         return oracle(case, full)
 
-    fn = compile_with_inductor(eager_tensors) if is_inductor else eager_tensors
+    if is_inductor:
+        tag_label = "_".join(tags) if tags else "oracle"
+        fresh_eager = types.FunctionType(
+            eager_tensors.__code__.replace(),
+            eager_tensors.__globals__,
+            f"inductor_{tag_label}",
+            eager_tensors.__defaults__,
+            eager_tensors.__closure__,
+        )
+        fn = compile_with_inductor(fresh_eager)
+    else:
+        fn = eager_tensors
     state: dict[str, object] = {}
 
     def launch():

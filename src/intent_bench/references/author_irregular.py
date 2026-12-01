@@ -23,8 +23,11 @@ def prepare(name, implementation, arguments, environment):
     elif implementation == "aten:source" and name == "ragged_gemm":
         x, offsets, weights = arguments
         def run():
-            parts = [x[offsets[i]:offsets[i+1]].float() @ w.float() for i, w in enumerate(weights)]
-            return torch.cat(parts).to(x.dtype)
+            pos = torch.arange(x.shape[0], device=x.device)
+            grp = torch.searchsorted(offsets[1:], pos, right=True)
+            all_groups = torch.matmul(x.float().unsqueeze(0), weights.float())
+            idx = grp[None, :, None].expand(1, x.shape[0], weights.shape[2])
+            return all_groups.gather(0, idx).squeeze(0).to(x.dtype)
         library = "ATen grouped FP32 matmul including dynamic group bounds"
     elif implementation == "aten:source" and name in {"causal_convolution", "nonzero"}:
         fn = cpu_runtime.causal_conv1d if name == "causal_convolution" else cpu_runtime.compact_nonzero
