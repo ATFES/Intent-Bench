@@ -82,10 +82,15 @@ def write_tree(value, directory):
                 dtype=str(item.dtype).removeprefix("torch."), shape=tuple(item.shape),
                 strides=tuple(s * item.element_size() for s in item.stride()),
                 offset=item.storage_offset() * item.element_size())
-        elif (module := sys.modules.get("intent.examples.programs.inputs")) is not None and isinstance(item, module.Array):
+        elif type(item).__name__ == "ProgramInput" and hasattr(item, "data") and hasattr(item, "dtype"):
             if item.data is None:
                 raise ValueError("oracle transport requires actual array contents")
-            result.update(kind="intent_array", dtype=item.dtype, data=encode(item.data))
+            result.update(
+                kind="intent_array",
+                dtype=item.dtype,
+                shape=list(item.shape),
+                data=encode(item.data),
+            )
         elif isinstance(item, (list, tuple)):
             result.update(kind="tuple" if isinstance(item, tuple) else "list", items=[encode(v) for v in item])
         elif isinstance(item, dict):
@@ -144,9 +149,10 @@ def read_tree(directory, *, tensor_device="cpu", host_arrays=False):
                 result = tensors[key].view(dtype).as_strided(tuple(item["shape"]),
                     tuple(s // width for s in item["strides"]), item["offset"] // width)
         elif kind == "intent_array":
-            from intent.examples.programs.inputs import Array
+            from .workloads.author_inputs import ProgramInput
             data = decode(item["data"])
-            result = Array(data, item["dtype"], data.shape)
+            shape = tuple(item.get("shape", data.shape))
+            result = ProgramInput(np.asarray(data, dtype=np.uint8).reshape(-1).copy(), item["dtype"], shape)
         elif kind in {"list", "tuple"}:
             result = [decode(v) for v in item["items"]]
             if kind == "tuple":

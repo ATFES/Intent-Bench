@@ -149,10 +149,22 @@ def resolve_variant_symbol(tag: str, default_symbol: str, *, case=None, env=None
 
 
 def author_arguments(values, device):
-    from intent.examples.programs.inputs import Array
+    from ..workloads.author_inputs import ProgramInput
 
+    args_in = values["arguments"]
     if device == "cpu":
-        return [x.to_numpy() if isinstance(x, Array) else x for x in values["arguments"]]
+        needs_ext_dtype = any(
+            isinstance(x, ProgramInput) and x.dtype in ("bf16", "f8e4m3fn", "f8e5m2")
+            for x in args_in
+        )
+        if not needs_ext_dtype:
+            return [x.to_numpy() if isinstance(x, ProgramInput) else x for x in args_in]
+        try:
+            import ml_dtypes  # noqa: F401
+
+            return [x.to_numpy() if isinstance(x, ProgramInput) else x for x in args_in]
+        except ImportError:
+            pass
     import torch
 
     attr_map = {
@@ -177,21 +189,22 @@ def author_arguments(values, device):
         dt = getattr(torch, attr, None) if attr is not None else None
         if not isinstance(dt, torch.dtype):
             raise TypeError(
-                f"Intent Array dtype {name!r} is not supported by torch {torch.__version__} on {device}"
+                f"ProgramInput dtype {name!r} is not supported by torch {torch.__version__} on {device}"
             )
         return dt
 
     def transfer(x):
-        if not isinstance(x, Array):
+        if not isinstance(x, ProgramInput):
             return x
         dt = resolve_torch_dtype(x.dtype)
         if x.dtype in {"f8e4m3fn", "f8e5m2"}:
-            raw = transfer_to_device(torch.frombuffer(x.data, dtype=torch.uint8).reshape(x.shape), device)
+            raw = torch.from_numpy(x.data.copy()).reshape(x.shape)
+            raw = raw if device == "cpu" else transfer_to_device(raw, device)
             return raw.view(dt)
-        cpu_tensor = torch.frombuffer(x.data, dtype=dt).reshape(x.shape)
-        return transfer_to_device(cpu_tensor, device)
+        cpu_tensor = torch.frombuffer(bytearray(x.data.tobytes()), dtype=dt).reshape(x.shape).clone()
+        return cpu_tensor if device == "cpu" else transfer_to_device(cpu_tensor, device)
 
-    return [transfer(x) for x in values["arguments"]]
+    return [transfer(x) for x in args_in]
 
 
 def _parse_ir_permissions(ir_text: str) -> list[str]:

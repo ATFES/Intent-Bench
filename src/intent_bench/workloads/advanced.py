@@ -161,7 +161,7 @@ def register(suite):
             factory="intent_bench.workloads.advanced:build",
             argument=name,
             tags=(wname,),
-            implementations=["intent:mojo"],
+            implementations=[],
             oracle=f"intent_bench.workloads.advanced:reference({name})",
         )
 
@@ -170,14 +170,7 @@ def build(name):
     if name not in NAMES:
         raise KeyError(name)
     wname = "advanced/" + name
-
-    def intent_prepare(case, args, env):
-        from ..implementations.advanced_intent import prepare
-
-        return prepare(name, args, env)
-
     impls = provider_implementations(wname)
-    impls["intent:mojo"] = Implementation("intent:mojo", intent_prepare)
     return Workload(
         wname,
         [Case("small", {"size": 16}), Case("medium", {"size": 128})],

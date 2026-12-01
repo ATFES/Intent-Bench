@@ -11,7 +11,7 @@ Call `run_benchmark` with:
 ```json
 {
   "workload": "softmax",
-  "implementations": ["intent:triton", "intent:cutile", "triton"],
+  "implementations": ["intent-v2:triton", "intent-v2:cutile", "triton"],
   "baseline": "triton",
   "environment": "local-gpu",
   "cases": ["64x1024-float16"]
@@ -21,7 +21,7 @@ Call `run_benchmark` with:
 The equivalent CLI is:
 
 ```sh
-intent-bench run softmax --impl intent:triton,intent:cutile,triton \
+intent-bench run softmax --impl intent-v2:triton,intent-v2:cutile,triton \
   --baseline triton --env local-gpu --case 64x1024-float16
 ```
 

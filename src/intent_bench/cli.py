@@ -108,8 +108,8 @@ def main(argv=None):
         elif args.kind == "implementations":
             value = [describe_implementation(name) for name in sorted({name for row in list_workloads() for name in row["implementations"]})]
         elif args.kind == "programs":
-            from intent.examples import PROGRAMS
-            value = [{"name":name,"description":description} for name,(_,description) in PROGRAMS.items()]
+            from .workloads.author_inputs import PROGRAM_DESCRIPTIONS
+            value = [{"name":name,"description":description} for name,description in PROGRAM_DESCRIPTIONS.items()]
         elif args.kind == "environments":
             from .environments import list_environments
             value = list_environments()
@@ -196,14 +196,14 @@ def main(argv=None):
     from .service import run as execute
     from .model import Measurement
     if args.command == "check":
-        from intent.examples import PROGRAMS
-        names = args.program or tuple(PROGRAMS)
-        if set(names)-PROGRAMS.keys():
+        from .workloads.author_inputs import PROGRAM_DESCRIPTIONS
+        names = args.program or tuple(PROGRAM_DESCRIPTIONS)
+        if set(names)-PROGRAM_DESCRIPTIONS.keys():
             parser.error("unknown program")
         code = 0
         for name in names:
             output = args.output/name if args.output else None
-            outcome = execute(RunRequest(f"mainline/{args.backend}/{name}",("intent:"+args.backend,),
+            outcome = execute(RunRequest(f"mainline/{args.backend}/{name}",("intent-v2:"+args.backend,),
                 environment=env,measurement=Measurement(enabled=False),output=output,seed=args.seed,
                 kind="program",stage=args.stage,timeout=args.timeout))
             print(results.table(outcome.results),flush=True)

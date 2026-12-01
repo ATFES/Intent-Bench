@@ -18,14 +18,14 @@ require changes to those components.
   `cases` and `parameter_keys` describe the choices for that particular workload.
   Match the mathematical operation, dtype, layout and state behavior; similar
   names can describe different computations.
-- Select participants explicitly. `intent:triton` and `intent:cutile` are two
+- Select participants explicitly. `intent-v2:triton` and `intent-v2:cutile` are two
   compilations of Intent; `triton` and `cutile` are native implementations.
   `mojo`, `ggml`, `cnnl` and `torch` are also independent implementations.
   A `reference:*` entry is a numerical reference on another execution stack,
   not a same-device performance opponent.
 - Several Intent backends may share ONE selected baseline. For example, a request
   to compare both Intent GPU backends against native Triton becomes
-  `implementations=["intent:triton", "intent:cutile", "triton"], baseline="triton"`.
+  `implementations=["intent-v2:triton", "intent-v2:cutile", "triton"], baseline="triton"`.
   There is no automatic backend-to-baseline pairing. Do not add a native cuTile
   participant just because Intent also targets cuTile. If the user requests more
   native participants, include them explicitly.

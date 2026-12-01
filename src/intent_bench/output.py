@@ -105,6 +105,23 @@ def destination(environment, workload, explicit=None):
     return allocate_run_dir(root, environment, workload)
 
 
+CPU_THREAD_ENV_VARS = (
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "INTENT_CPU_THREADS",
+)
+
+
+def cpu_thread_env_variables(device: str | None, threads: int | None) -> dict[str, str]:
+    if (device or "cpu") not in {"cpu", "auto"}:
+        return {}
+    count = str(max(1, int(threads or 1)))
+    return {name: count for name in CPU_THREAD_ENV_VARS}
+
+
 def toolchain_env_variables(environment) -> dict[str, str]:
     variables: dict[str, str] = {}
     opts = environment.options
@@ -130,8 +147,7 @@ def toolchain_env_variables(environment) -> dict[str, str]:
         if option in opts:
             for name in names:
                 variables[name] = str(opts[option])
-    if environment.device == "cpu":
-        variables["INTENT_CPU_THREADS"] = str(environment.threads)
+    variables.update(cpu_thread_env_variables(environment.device, environment.threads))
     return variables
 
 

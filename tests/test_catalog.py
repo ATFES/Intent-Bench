@@ -15,9 +15,11 @@ def test_every_scoreboard_workload_is_registered():
         scoreboard_workloads = {row["workload"] for row in csv.DictReader(f)}
     missing = scoreboard_workloads - set(reg.keys())
     assert not missing, f"Unregistered scoreboard workloads: {sorted(missing)}"
-    # Every registered workload comes from workloads/<domain>.py (no catalog.json / corpus_adapter).
+    # Every registered workload comes from workloads/<domain>.py (no catalog.json / corpus_adapter),
+    # and V1 (`intent:*`) is no longer a registered comparison target.
     for name, decl in reg.items():
         assert "corpus_adapter" not in decl.factory and "side_workload" not in decl.factory, name
+        assert not any(impl.startswith("intent:") for impl in decl.metadata["implementations"]), name
 
 
 def test_discovery_does_not_import_optional_sdks():
@@ -43,8 +45,7 @@ for path in skeleton_root.rglob('*.py'):
             assert not mod.startswith(('intent', 'intentdsl', 'intent_bench')), f'{path}: forbidden {mod}'
 
 forbidden_prefixes = (
-    'intentdsl.levels', 'intentdsl.exits', 'intentdsl.runtime', 'intentdsl.compiler',
-    'intent.compiler', 'intent.ir', 'intent.passes', 'intent.backends',
+    'intent.', 'intentdsl.levels', 'intentdsl.exits', 'intentdsl.runtime', 'intentdsl.compiler',
 )
 suite_root = pathlib.Path(intent_bench.__file__).resolve().parent
 for path in suite_root.rglob('*.py'):

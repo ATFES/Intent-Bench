@@ -18,7 +18,7 @@ def prepare(name, implementation, arguments, environment):
             "rope": "liger-kernel/position/rope/rope_runtime.py",
             "jagged_mean": "tritonbench/ragged/jagged_mean/jagged_mean_runtime.py",
         }
-        path = PROJECT_ROOT/"corpus/gpu/baselines/triton"/paths[name]
+        path = PROJECT_ROOT / "references" / paths[name]
         module = load_module(path, "author_reference_"+name)
         if name == "rope":
             native = module.load_rope_forward()

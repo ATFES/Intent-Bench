@@ -49,8 +49,13 @@ class Workspace:
     def fetch(self, name, destination):
         shutil.copytree(self.local / name, destination, dirs_exist_ok=True)
 
-    def run(self, arguments, *, timeout, log, environment=None):
+    def run(self, arguments, *, timeout, log, environment=None, cpu_affinity=None):
         """Bound the local worker process and its descendants."""
+        preexec = None
+        if cpu_affinity is not None and hasattr(os, "sched_setaffinity"):
+            selected = {int(c) for c in cpu_affinity}
+            if selected and selected.issubset(os.sched_getaffinity(0)):
+                preexec = lambda: os.sched_setaffinity(0, selected)
         with Path(log).open("w") as stream:
             process = self.start(
                 arguments,
@@ -58,6 +63,7 @@ class Workspace:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
                 env=environment,
+                **({"preexec_fn": preexec} if preexec is not None else {}),
             )
             try:
                 return process.wait(timeout=timeout)
@@ -81,7 +87,7 @@ class Workspace:
 def dispatch_request(request):
     """Execute a request locally in a bounded worker subprocess."""
     from .model import Result
-    from .output import output_root, run_output
+    from .output import cpu_thread_env_variables, output_root, run_output
     from .results import read, save
     from .service import RunOutcome
 
@@ -115,11 +121,18 @@ def dispatch_request(request):
             )
             payload = workspace.local / "request.json"
             payload.write_text(json.dumps(forwarded.record()))
+            worker_env = {
+                **os.environ,
+                **cpu_thread_env_variables(local_env.device, local_env.threads),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "TMPDIR": str(temporary),
+            }
             code = workspace.run(
                 [workspace.python, "-m", "intent_bench.worker", str(payload)],
                 timeout=request.timeout,
                 log=output / "worker.log",
-                environment={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(temporary)},
+                environment=worker_env,
+                cpu_affinity=local_env.cpus,
             )
             try:
                 workspace.fetch("output", output)

@@ -26,6 +26,7 @@ def resolve_intent_root(env: Any = None) -> Path:
         import intentdsl
 
         pkg_init = Path(intentdsl.__file__).resolve()
+        candidates.append(pkg_init.parent / "_manual")
         if len(pkg_init.parents) >= 4:
             candidates.append(pkg_init.parents[3])
     except Exception:
