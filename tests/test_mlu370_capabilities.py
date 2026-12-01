@@ -9,8 +9,6 @@ import subprocess
 from compilerinfra_bench import CandidateMeasurement, evaluate_outputs, promote_fp64, fp64_execution
 import numpy as np
 import pytest
-import torch
-from torch.utils._python_dispatch import TorchDispatchMode
 
 from intent_bench.implementations.cnnl_rows import MoeExpertProjectionOperator
 from intent_bench.mlu_capabilities import (
@@ -23,59 +21,63 @@ from intent_bench.mlu_capabilities import (
 )
 from intent_bench.model import Case, Environment, EnvironmentUnavailable
 from intent_bench.references.aten_rows import mlu_bf16_expert_projection
-from intent_bench.references.pytorch_cpu import routed_expert_projection_bf16
 from intent_bench.loading import load_workload
 from intent_bench.scoreboard import evaluate_scoreboard_row, scoreboard_candidates_for
 
 
-class _ZeroBF16NonMatmulAuditMode(TorchDispatchMode):
-    """Verify no ATen op casts to/from bfloat16 or runs non-MatMul kernels on bfloat16."""
+def _make_zero_bf16_non_matmul_audit_mode(torch):
+    from torch.utils._python_dispatch import TorchDispatchMode
 
-    ALLOWED_BF16_META_OPS = frozenset(
-        {
-            "aten.detach.default",
-            "aten.view.default",
-            "aten._unsafe_view.default",
-            "aten.view.dtype",
-            "aten.slice.Tensor",
-            "aten.select.int",
-            "aten.transpose.int",
-            "aten.t.default",
-            "aten.expand.default",
-            "aten.as_strided.default",
-            "aten.reshape.default",
-            "aten.mm.out",
-        }
-    )
+    class _ZeroBF16NonMatmulAuditMode(TorchDispatchMode):
+        """Verify no ATen op casts to/from bfloat16 or runs non-MatMul kernels on bfloat16."""
 
-    def __init__(self):
-        super().__init__()
-        self.bf16_ops: list[str] = []
+        ALLOWED_BF16_META_OPS = frozenset(
+            {
+                "aten.detach.default",
+                "aten.view.default",
+                "aten._unsafe_view.default",
+                "aten.view.dtype",
+                "aten.slice.Tensor",
+                "aten.select.int",
+                "aten.transpose.int",
+                "aten.t.default",
+                "aten.expand.default",
+                "aten.as_strided.default",
+                "aten.reshape.default",
+                "aten.mm.out",
+            }
+        )
 
-    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
-        kwargs = kwargs or {}
-        op_name = str(func)
+        def __init__(self):
+            super().__init__()
+            self.bf16_ops: list[str] = []
 
-        def _has_bf16(obj) -> bool:
-            if isinstance(obj, torch.Tensor):
-                return obj.dtype == torch.bfloat16
-            if obj is torch.bfloat16:
-                return True
-            if isinstance(obj, (tuple, list)):
-                return any(_has_bf16(v) for v in obj)
-            if isinstance(obj, dict):
-                return any(_has_bf16(v) for v in obj.values())
-            return False
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            op_name = str(func)
 
-        touches_bf16 = _has_bf16(args) or _has_bf16(kwargs)
-        out = func(*args, **kwargs)
-        touches_bf16 = touches_bf16 or _has_bf16(out)
-        if touches_bf16:
-            self.bf16_ops.append(op_name)
-            assert op_name in self.ALLOWED_BF16_META_OPS, (
-                f"Forbidden BF16 op {op_name!r} on MLU370 (must use integer gather/scatter + native BF16 mm.out)"
-            )
-        return out
+            def _has_bf16(obj) -> bool:
+                if isinstance(obj, torch.Tensor):
+                    return obj.dtype == torch.bfloat16
+                if obj is torch.bfloat16:
+                    return True
+                if isinstance(obj, (tuple, list)):
+                    return any(_has_bf16(v) for v in obj)
+                if isinstance(obj, dict):
+                    return any(_has_bf16(v) for v in obj.values())
+                return False
+
+            touches_bf16 = _has_bf16(args) or _has_bf16(kwargs)
+            out = func(*args, **kwargs)
+            touches_bf16 = touches_bf16 or _has_bf16(out)
+            if touches_bf16:
+                self.bf16_ops.append(op_name)
+                assert op_name in self.ALLOWED_BF16_META_OPS, (
+                    f"Forbidden BF16 op {op_name!r} on MLU370 (must use integer gather/scatter + native BF16 mm.out)"
+                )
+            return out
+
+    return _ZeroBF16NonMatmulAuditMode()
 
 
 @pytest.mark.parametrize(
@@ -94,6 +96,9 @@ def test_mlu_bf16_expert_projection_numerical_parity_and_zero_bf16_casts(
     topk: int,
     zero_expert: bool,
 ):
+    torch = pytest.importorskip("torch")
+    from intent_bench.references.pytorch_cpu import routed_expert_projection_bf16
+
     rng = np.random.default_rng(42)
     x = torch.from_numpy(rng.standard_normal((tokens, hidden), dtype=np.float32)).to(torch.bfloat16)
     weights = torch.from_numpy(
@@ -122,7 +127,7 @@ def test_mlu_bf16_expert_projection_numerical_parity_and_zero_bf16_casts(
     routes = torch.argsort(flat, stable=True).to(torch.int32)
     offsets = torch.cat((flat.new_zeros(1), torch.bincount(flat, minlength=experts).cumsum(0))).int()
 
-    with _ZeroBF16NonMatmulAuditMode() as audit:
+    with _make_zero_bf16_non_matmul_audit_mode(torch) as audit:
         actual = mlu_bf16_expert_projection(x, offsets, routes, weights)
     assert "aten.mm.out" in audit.bf16_ops
 
@@ -136,6 +141,9 @@ def test_mlu_bf16_expert_projection_numerical_parity_and_zero_bf16_casts(
 
 
 def test_cnnl_moe_expert_projection_operator_compiles_and_matches_oracle(tmp_path: Path):
+    torch = pytest.importorskip("torch")
+    from intent_bench.references.pytorch_cpu import routed_expert_projection_bf16
+
     cands = scoreboard_candidates_for("corpus/triton/moe_expert_projection", device_kind="mlu")
     impls = {c["implementation"] for c in cands}
     assert "cnnl" in impls
@@ -503,13 +511,28 @@ def test_mlu370_18_hardware_unsupported_rows_raise_explicit_capability_errors(
 ):
     w = load_workload(workload_name)
     case = w.cases[0] if workload_name.startswith("program/") else small_case
-    inputs = w.inputs(case, 0)
     mlu370_env = Environment(name="mlu370", device="mlu:0", options={"mlu_arch": "mtp_372"})
 
     cands = scoreboard_candidates_for(workload_name, device_kind="mlu")
     cand_impls = [c["implementation"] for c in cands if c["implementation"] in w.implementations]
     assert cand_impls, f"Expected registered MLU candidate providers for {workload_name}"
 
+    for impl_name in cand_impls:
+        gap = classify_mlu_reference_gap(
+            workload_name,
+            implementation=impl_name,
+            device="mlu:0",
+            env=mlu370_env,
+            case=case,
+        )
+        assert gap is not None and gap.reason == expected_reason
+
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return
+
+    inputs = w.inputs(case, 0)
     for impl_name in cand_impls:
         with pytest.raises(EnvironmentUnavailable) as exc_info:
             w.implementations[impl_name].prepare(case, inputs, mlu370_env)
