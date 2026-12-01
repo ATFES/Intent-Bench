@@ -49,6 +49,97 @@ def test_cuda_reset_and_flush_are_outside_each_event_interval():
                    "reset", "flush", "event", "run", "event", "sync"]
 
 
+def test_cuda_and_mlu_l2_flush_sizing_and_outside_notifier_order(monkeypatch):
+    import ctypes as C
+    from contextlib import contextmanager
+    from compilerinfra_bench.devices import cuda as cuda_dev, mlu as mlu_dev
+
+    events = []
+
+    class FakeBuf:
+        def __init__(self, words):
+            self.words = words
+        def numel(self):
+            return self.words
+        def zero_(self):
+            events.append(("zero", self.words * 4))
+
+    @contextmanager
+    def fake_stream_ctx(s):
+        events.append(("stream_enter", s))
+        yield
+        events.append(("stream_exit", s))
+
+    monkeypatch.setattr(cuda_dev, "_CUDA_FLUSH_BUFFERS", {})
+    monkeypatch.setattr(mlu_dev, "_MLU_FLUSH_BUFFERS", {})
+
+    # 96 MiB L2 (like RTX 5090 D) -> max(256 MiB, 192 MiB) = 256 MiB; 192 MiB L2 -> 384 MiB.
+    for l2_mib, expected_mib in ((96, 256), (192, 384)):
+        fake_torch = SimpleNamespace(
+            int32="int32",
+            device=lambda d, idx=None: ("cuda", idx if idx is not None else 0),
+            empty=lambda words, dtype, device: FakeBuf(words),
+            cuda=SimpleNamespace(
+                current_device=lambda: 0,
+                get_device_properties=lambda dev: SimpleNamespace(L2_cache_size=l2_mib << 20),
+            ),
+        )
+        call = PreparedCall(lambda: None, lambda: None, device="cuda:0")
+        fn = cuda_dev._cuda_flush(fake_torch, call, Measurement(cache="flush"))
+        assert call.metadata["cache_policy"] == "flush_l2"
+        assert call.metadata["cache_bytes"] == expected_mib << 20
+        assert call.metadata["l2_cache_bytes"] == l2_mib << 20
+        fn()
+        assert events[-1] == ("zero", expected_mib << 20)
+
+    # MLU cnrt_timer: flush must execute after reset and strictly before cnrtPlaceNotifier(marks[0]).
+    events.clear()
+    fake_mlu_torch = SimpleNamespace(
+        int32="int32",
+        device=lambda d, idx=None: ("mlu", 0),
+        empty=lambda words, dtype, device: FakeBuf(words),
+        mlu=SimpleNamespace(
+            current_device=lambda: 0,
+            get_device_properties=lambda dev: SimpleNamespace(L2_cache_size=48 << 20),
+            stream=fake_stream_ctx,
+        ),
+    )
+
+    class FakeCnrt:
+        def cnrtNotifierCreate(self, ptr):
+            return 0
+        def cnrtPlaceNotifier(self, mark, s):
+            events.append("notifier")
+            return 0
+        def cnrtNotifierDuration(self, m0, m1, out_us):
+            C.cast(out_us, C.POINTER(C.c_float))[0] = 42.0
+            return 0
+        def cnrtNotifierDestroy(self, mark):
+            return 0
+
+    monkeypatch.setattr(mlu_dev, "_load_cnrt", lambda: FakeCnrt())
+    mcall = PreparedCall(lambda: events.append("launch"), lambda: None, device="mlu:0")
+    stream = SimpleNamespace(handle=1234, synchronize=lambda: events.append("sync"))
+    flush_fn = mlu_dev._mlu_flush(fake_mlu_torch, mcall, stream, Measurement(cache="flush"))
+    assert mcall.metadata["cache_policy"] == "flush_l2"
+    assert mcall.metadata["cache_bytes"] == 256 << 20
+    out_ms = mlu_dev.cnrt_timer(
+        mcall.launch,
+        stream,
+        SimpleNamespace(warmup=1, samples=2),
+        reset=lambda: events.append("reset"),
+        flush=flush_fn,
+    )
+    assert len(out_ms) == 2 and all(abs(x - 0.042) < 1e-6 for x in out_ms)
+    assert events == [
+        "reset", "launch", "sync",
+        "reset", ("stream_enter", stream), ("zero", 256 << 20), ("stream_exit", stream),
+        "notifier", "launch", "notifier", "sync",
+        "reset", ("stream_enter", stream), ("zero", 256 << 20), ("stream_exit", stream),
+        "notifier", "launch", "notifier", "sync",
+    ]
+
+
 def test_native_calibration_stays_in_native_worker():
     counts = []
     def native(settings):
