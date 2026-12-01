@@ -243,3 +243,70 @@ def test_cpu_worker_sets_threads_and_affinity_before_runtime_imports(tmp_path):
     assert parsed["mkl"] == str(len(chosen))
     assert parsed["openblas"] == str(len(chosen))
     assert parsed["affinity"] == chosen
+
+
+def test_sample_timer_calibrates_sub_tick_repeat():
+    from compilerinfra_bench import sample_native_call, sample_timer
+
+    calls = []
+
+    class RepeatTimer:
+        supports_repeat = True
+
+        def run(self, repeat=1):
+            calls.append(repeat)
+            return 0.0 if repeat < 4 else 0.02
+
+    settings = SimpleNamespace(warmup=1, samples=3, cache="warm")
+    metadata = {}
+    samples = sample_timer(RepeatTimer(), settings, None, metadata=metadata)
+    assert calls == [1, 1, 2, 4, 4, 4]
+    assert samples == [0.02, 0.02, 0.02]
+    assert metadata["timer_repeat"] == 4
+
+    non_idempotent_calls = []
+    restores = []
+
+    class MutatingTimer:
+        supports_repeat = True
+
+        def run(self, repeat=1):
+            non_idempotent_calls.append(repeat)
+            return 0.01
+
+    samples = sample_timer(MutatingTimer(), settings, lambda: restores.append(1))
+    assert non_idempotent_calls == [1, 1, 1, 1]
+    assert len(restores) == 4
+    assert samples == [0.01, 0.01, 0.01]
+
+    native_meta = {}
+    native_samples = sample_native_call(lambda: 0.25, settings, lambda: None, metadata=native_meta)
+    assert native_samples == [0.25, 0.25, 0.25]
+    assert native_meta == {"cache_policy": "warm"}
+
+
+def test_torch_free_domain_inputs_and_rvv_weft_registration(monkeypatch):
+    import numpy as np
+    import sys
+    from intent_bench.exits import override_product_exits
+    from intent_bench.workloads import indexing, rvv
+    from intent_bench.workloads._domain_common import transfer_tensors
+
+    with override_product_exits(
+        {
+            "weft": {"device_kind": "cpu"},
+            "triton": {"device_kind": "cuda"},
+        }
+    ):
+        for rvv_name in rvv.NAMES:
+            workload = rvv.build(rvv_name)
+            assert "intent-v2:weft" in workload.implementations
+
+    monkeypatch.setitem(sys.modules, "torch", None)
+    w = indexing.build("topk_rows")
+    case = indexing.Case("small", dict(rows=4, cols=16, k=8))
+    data = w.inputs(case, 7)
+    assert isinstance(data[0], np.ndarray)
+    transferred = transfer_tensors(data, "cpu")
+    assert isinstance(transferred[0], np.ndarray) and transferred[0].flags.c_contiguous
+

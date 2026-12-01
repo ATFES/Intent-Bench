@@ -67,9 +67,12 @@ def _q4_reference(values, env, implementation):
         get_output = raw_call.result
         call = replace(raw_call, result=lambda: get_output().reshape(-1))
     elif implementation == "oracle":
-        import torch
+        try:
+            import torch
 
-        fp64 = torch.empty((), dtype=torch.float32).dtype == torch.float64
+            fp64 = torch is not None and torch.empty((), dtype=torch.float32).dtype == torch.float64
+        except ImportError:
+            fp64 = False
         call = PreparedCall(
             lambda: None,
             lambda fp64=fp64: q4_projection_reference(weights_np, activation_np, fp64=fp64),
@@ -244,7 +247,7 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
                 timing="cpu_native_monotonic",
                 owners=native,
                 metadata=metadata,
-                native_measure=lambda settings: sample_timer(native, settings, lambda: None, metadata=metadata),
+                native_measure=lambda settings: sample_timer(native, settings, None, metadata=metadata),
             )
             call = bind_call(c)
     elif name in {"csr_spmv", "ragged_gemm", "int8_gemm", "causal_convolution", "moe_alignment", "nonzero"}:

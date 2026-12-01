@@ -9,7 +9,9 @@ from ..model import Case
 from ._domain_common import (
     build_domain_workload,
     domain_spec,
+    has_torch,
     register_domain,
+    wrap_array,
 )
 
 AWQ_SHIFTS = (0, 16, 4, 20, 8, 24, 12, 28)
@@ -75,8 +77,6 @@ def register(suite):
 
 
 def _inputs(name, case, seed):
-    import torch
-
     p = case.parameters
     rng = np.random.default_rng(seed)
 
@@ -89,7 +89,7 @@ def _inputs(name, case, seed):
         d_f16 = rng.uniform(0.002, 0.01, size=(n, g)).astype("<f2")
         records[:, :, 208:210] = d_f16.view(np.uint8).reshape(n, g, 2)
         x = rng.uniform(-1.0, 1.0, size=(g, 256)).astype(np.float32)
-        return (torch.from_numpy(records), torch.from_numpy(x))
+        return (wrap_array(records), wrap_array(x))
 
     if name == "mxfp4_gemm":
         m, n, k = p["m"], p["n"], p["k"]
@@ -99,10 +99,10 @@ def _inputs(name, case, seed):
         sa = rng.integers(123, 130, size=(m, g), dtype=np.uint8)
         sb = rng.integers(123, 130, size=(g, n), dtype=np.uint8)
         return (
-            torch.from_numpy(a),
-            torch.from_numpy(sa),
-            torch.from_numpy(b),
-            torch.from_numpy(sb),
+            wrap_array(a),
+            wrap_array(sa),
+            wrap_array(b),
+            wrap_array(sb),
         )
 
     if name == "awq_int4_gemm":
@@ -119,10 +119,10 @@ def _inputs(name, case, seed):
             qz |= z_u4[:, :, lane] << np.uint32(sh)
         scales = rng.uniform(0.005, 0.03, size=(g, n)).astype(np.float16)
         return (
-            torch.from_numpy(x),
-            torch.from_numpy(qw.view(np.int32)),
-            torch.from_numpy(scales),
-            torch.from_numpy(qz.view(np.int32)),
+            wrap_array(x),
+            wrap_array(qw.view(np.int32)),
+            wrap_array(scales),
+            wrap_array(qz.view(np.int32)),
         )
 
     if name == "q4_k_projection":
@@ -139,7 +139,7 @@ def _inputs(name, case, seed):
             )
         weights = np.frombuffer(packed, dtype="uint8").copy().reshape(n, g, 144)
         act = np.array([rng_py.uniform(-1.0, 1.0) for _ in range(k)], dtype="float32").reshape(g, 256)
-        return (torch.from_numpy(weights), torch.from_numpy(act))
+        return (wrap_array(weights), wrap_array(act))
 
     raise KeyError(name)
 

@@ -105,7 +105,7 @@ def test_latency_comparison_uses_dispersion_within_and_between_rounds():
 
 
 def test_pre_2_3_torch_without_unsigned_dtypes_and_boundary_errors(monkeypatch):
-    import torch
+    torch = pytest.importorskip("torch")
     from compilerinfra_bench import SentinelGuard, evaluate_outputs
 
     for attr in ("uint16", "uint32", "uint64", "float8_e4m3fn"):
