@@ -136,6 +136,10 @@ def execute_dual_oracle(
         fp64_expected = clone(raw_fp64)
         return expected, fp64_expected, oracle_spec
 
+    if getattr(workload.oracle, "_torch_oracle", False):
+        from .workloads._domain_common import to_torch_data
+
+        inputs = to_torch_data(inputs)
     expected, fp64_expected = run_dual_oracle(
         lambda inp: workload.oracle(case, inp),
         inputs,

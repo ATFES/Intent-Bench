@@ -11,6 +11,7 @@ def _build_suites(environment=None):
     exits = product_exits(environment)
     groups: dict[str, set[str]] = {
         "cpu": {"mojo", "weft"},
+        "rvv": {"weft"},
         "gpu": {"triton", "cutile"},
         "mlu": {"bangc"},
     }

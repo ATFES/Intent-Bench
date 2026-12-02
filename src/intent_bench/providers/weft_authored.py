@@ -6,7 +6,14 @@ from functools import partial
 
 from compilerinfra_bench import ProviderClaim, ReferenceProvider
 
-_WEFT_KERNELS = ("q4_k_projection",)
+_WEFT_KERNELS = (
+    "i8_gemv_bias",
+    "i8_gemm_bias",
+    "causal_attention_f32",
+    "causal_linear_attention_f32",
+    "q4_k_projection",
+    "q4_k_projection_ime",
+)
 
 
 def _prepare_weft(kernel: str, case, args, env):

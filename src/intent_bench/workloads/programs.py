@@ -148,6 +148,28 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
 
         args = tuple(arg.to_numpy() if isinstance(arg, ProgramInput) else arg for arg in values["arguments"])
         return ggml(name, None, args, env)
+    if implementation == "ggml" and name == "gated_delta":
+        import numpy as np
+        from ..implementations.native_libraries import ggml
+
+        *gvals, scale = values["arguments"]
+        if scale != gvals[0].shape[-1] ** -0.5:
+            raise ValueError("GGML gated delta uses inverse-square-root query scaling")
+        bits = tuple(
+            np.frombuffer(v.data, dtype=np.uint16).reshape(v.shape).copy()
+            if isinstance(v, ProgramInput)
+            else v.view(np.uint16)
+            for v in gvals
+        )
+        call = ggml(name, None, bits, env)
+        try:
+            call.launch()
+        except Exception:
+            if call.close:
+                call.close()
+            raise
+        call.metadata.update(author_program=name, input_profile="V2 author program")
+        return call
     if name == "q4_projection":
         return _q4_reference(values, env, implementation)
 
@@ -458,13 +480,27 @@ def build(name):
     implementations.update(registrations(name))
 
     def histogram_oracle(case, values):
+        from importlib.util import find_spec
         import numpy as np
-        import torch
 
         samples = values["arguments"][0].to_numpy()
         indices = samples.astype(np.int32)
         counts = np.bincount(indices[(indices >= 0) & (indices < 256)], minlength=256).astype(np.int32)
-        return torch.from_numpy(counts)
+        try:
+            has_torch = find_spec("torch") is not None
+        except (ImportError, ValueError):
+            has_torch = False
+        if has_torch:
+            import torch
+
+            return torch.from_numpy(counts)
+        return counts
+
+    def q4_fp64_oracle(case, values):
+        from .weft import q4_projection_reference
+
+        weights_in, activation_in = values["arguments"]
+        return q4_projection_reference(weights_in.to_numpy(), activation_in.to_numpy(), fp64=True)
 
     oracle = (
         histogram_oracle
@@ -522,6 +558,7 @@ def build(name):
         lambda case, seed: author_inputs(name, seed),
         implementations,
         oracle=oracle,
+        fp64_oracle=q4_fp64_oracle if name == "q4_projection" else None,
         canonicalize=canonicalize,
         family="program",
         parameter_keys=(),
