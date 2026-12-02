@@ -52,3 +52,34 @@ def test_rvv_canonical(intent, roots):
     with Compiler(str(library)) as compiler:
         for ir in roots:
             compiler.compile(ir, exit="weft", through="kir@canonical")
+
+
+def test_rvv_q4_projection_fp64_reference_accepts_2d_and_3d():
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    weights = rng.integers(0, 256, size=(5, 3, 144), dtype=np.uint8)
+    act_2d = rng.standard_normal((2, 3 * 256)).astype(np.float32)
+    act_3d = act_2d.reshape(2, 3, 256)
+    ref_2d = rvv.q4_projection_fp64_reference(None, (weights, act_2d))
+    ref_3d = rvv.q4_projection_fp64_reference(None, (weights, act_3d))
+    assert ref_2d.dtype == np.float64
+    assert ref_2d.shape == (2, 5)
+    np.testing.assert_array_equal(ref_2d, ref_3d)
+
+
+def test_program_reference_works_without_torch_float8_dtypes(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from intent_bench.environments import load_environment
+    from intent_bench.workloads import programs
+
+    for attr in ("float8_e4m3fn", "float8_e5m2", "float8_e8m0fnu"):
+        monkeypatch.delattr(torch, attr, raising=False)
+    env = load_environment(None, device="cpu", threads=1)
+    for prog_name in ("layer_norm", "gemm", "softmax"):
+        w = programs.build(prog_name)
+        case = w.cases[0]
+        inp = w.inputs(case, 0)
+        call = programs.prepare_program_reference(prog_name, inp, env, "oracle")
+        call.launch()
+        assert call.result() is not None

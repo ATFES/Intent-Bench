@@ -80,10 +80,19 @@ def gelu(x):
     return F.gelu(x, approximate="tanh")
 
 
+def _require_fp8_e4m3fn():
+    dt = getattr(torch, "float8_e4m3fn", None)
+    if dt is None:
+        from ..model import EnvironmentUnavailable
+
+        raise EnvironmentUnavailable(f"PyTorch {torch.__version__} lacks float8_e4m3fn")
+    return dt
+
+
 def fp8_groupwise_quantize(x, scales):
     values = x.float().reshape(x.shape[0], -1, 128)
     scale = values.abs().amax(dim=-1).clamp_min(1e-12) / 448.0
-    quantized = (values / scale[:, :, None]).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
+    quantized = (values / scale[:, :, None]).clamp(-448.0, 448.0).to(_require_fp8_e4m3fn())
     scales.copy_(scale)
     return quantized.reshape_as(x), scales
 
@@ -166,7 +175,7 @@ def f32_groupwise_fp8_quantize(x, scales):
     values = x.reshape(x.shape[0], -1, 128)
     scale = values.abs().amax(dim=-1).clamp_min(1e-4) / 448.0
     scales.copy_(scale)
-    output = (values / scale[:, :, None]).clamp(-448.0, 448.0).to(torch.float8_e4m3fn).reshape_as(x)
+    output = (values / scale[:, :, None]).clamp(-448.0, 448.0).to(_require_fp8_e4m3fn()).reshape_as(x)
     return output, scales
 
 
@@ -1439,7 +1448,7 @@ def reshape_and_cache(key, value, slots, key_cache, value_cache):
 def nvfp4_quantize(x, global_scale, packed, scales):
     rows, columns = x.shape
     groups = x.float().reshape(rows, columns // 16, 16)
-    scale = ((groups.abs().amax(-1) / 6.0) * global_scale[0]).clamp_min(1.5258789e-5).to(torch.float8_e4m3fn)
+    scale = ((groups.abs().amax(-1) / 6.0) * global_scale[0]).clamp_min(1.5258789e-5).to(_require_fp8_e4m3fn())
     values = groups * (global_scale[0] / scale.float())[..., None]
     magnitude = values.abs()
     encoded = (magnitude > 0.25).to(torch.uint8)

@@ -144,14 +144,23 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
         "u8": torch.uint8,
         "i32": torch.int32,
         "i64": torch.int64,
-        "f8e4m3fn": torch.float8_e4m3fn,
     }
+    for _ir_dt, _torch_attr in (("f8e4m3fn", "float8_e4m3fn"), ("f8e5m2", "float8_e5m2")):
+        _dt = getattr(torch, _torch_attr, None)
+        if _dt is not None:
+            dtypes[_ir_dt] = _dt
 
     def to_tensor(value):
         if not isinstance(value, ProgramInput):
             return value
-        dt = dtypes[value.dtype]
-        if value.dtype == "f8e4m3fn":
+        dt = dtypes.get(value.dtype)
+        if dt is None:
+            from ..model import EnvironmentUnavailable
+
+            raise EnvironmentUnavailable(
+                f"PyTorch {torch.__version__} does not provide dtype for {value.dtype!r}"
+            )
+        if value.dtype in {"f8e4m3fn", "f8e5m2"}:
             raw = torch.from_numpy(value.data.copy()).reshape(value.shape).to(device)
             return raw.view(dt)
         cpu_t = torch.frombuffer(bytearray(value.data.tobytes()), dtype=dt).reshape(value.shape).clone()

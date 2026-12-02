@@ -399,9 +399,15 @@ class _GgmlOperator:
                     raise ValueError("packed Q8_K dot input must be [G,292] bytes")
                 m = 1
             else:
-                if b.dtype != np.float32 or b.ndim != 2 or not (b.shape == (groups, 256) or b.shape[1] == k):
+                if reference and b.dtype == np.float64:
+                    b = np.ascontiguousarray(b, dtype=np.float32)
+                valid_shape = (
+                    (b.ndim == 2 and (b.shape == (groups, 256) or b.shape[1] == k))
+                    or (b.ndim == 3 and b.shape[1:] == (groups, 256))
+                )
+                if b.dtype != np.float32 or not valid_shape:
                     raise ValueError("FP32 activation must match the packed Q4_K reduction extent")
-                b = b.reshape(-1, k)
+                b = np.ascontiguousarray(b.reshape(-1, k))
                 m = b.shape[0]
         else:
             a = np.ascontiguousarray(a)

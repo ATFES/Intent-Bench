@@ -23,6 +23,23 @@ def q8_reference(case, inputs):
     return q8_records(inputs[1]).ravel()
 
 
+def q4_projection_fp64_reference(case, inputs):
+    from .weft import q4_projection_reference
+
+    weights, activation = inputs
+    groups = weights.shape[1]
+    act = np.asarray(activation)
+    if act.ndim == 2 and act.shape == (groups, 256):
+        act_3d = act[None, :, :]
+    elif act.ndim == 2 and act.shape[1] == groups * 256:
+        act_3d = act.reshape(act.shape[0], groups, 256)
+    elif act.ndim == 3 and act.shape[1:] == (groups, 256):
+        act_3d = act
+    else:
+        raise ValueError("FP32 activation must match the packed Q4_K reduction extent")
+    return np.stack([q4_projection_reference(weights, row, fp64=True) for row in act_3d], axis=0)
+
+
 def _resolve_rvv_v2_definition(symbol: str, env):
     try:
         from ..intent_examples import load_intent_examples
@@ -197,6 +214,15 @@ def build(name):
     def prepare_oracle(case, data, env):
         from ..implementations.native_libraries import ggml
 
+        if name == "q4_projection":
+            weights, activation = data
+            act = np.asarray(activation, dtype=np.float32)
+            groups = weights.shape[1]
+            if act.ndim == 3 and act.shape[1:] == (groups, 256):
+                act = np.ascontiguousarray(act.reshape(act.shape[0], groups * 256))
+            elif act.ndim == 2 and act.shape == (groups, 256) and case.parameters.get("m") == 1:
+                act = np.ascontiguousarray(act.reshape(1, groups * 256))
+            data = (weights, act)
         operation = name + "_packed" if name in {"q4_dot", "q4_projection"} else name
         return ggml(operation, case, data, env, reference=True)
 
@@ -254,6 +280,7 @@ def build(name):
         inputs,
         impls,
         oracle=oracle,
+        fp64_oracle=q4_projection_fp64_reference if name == "q4_projection" else None,
         family="rvv/" + name,
         prepare_inputs=encode if name in {"q4_dot", "q4_projection"} else None,
     )

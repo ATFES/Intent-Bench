@@ -90,8 +90,13 @@ def prepare(name, implementation, arguments, environment):
             "references/cutile-python/gemm/block_scaled/BlockScaledMatMul_runtime.py", "author_fp8_gemm")
         lhs, lhs_scale, rhs, rhs_scale = arguments
         a, b = lhs.flatten(1), rhs.flatten(0, 1)
-        a_scale = lhs_scale.view(torch.float8_e8m0fnu)
-        b_scale = rhs_scale.view(torch.float8_e8m0fnu)
+        e8m0_dt = getattr(torch, "float8_e8m0fnu", None)
+        if e8m0_dt is None:
+            from ..model import EnvironmentUnavailable
+
+            raise EnvironmentUnavailable(f"PyTorch {torch.__version__} lacks float8_e8m0fnu")
+        a_scale = lhs_scale.view(e8m0_dt)
+        b_scale = rhs_scale.view(e8m0_dt)
         run = lambda: source.cutile_block_scaled_matmul(a, a_scale, b, b_scale, compiler_timeout=60)
         owners = arguments, a, b, a_scale, b_scale
         library = "NVIDIA cuTile block-scaled E4M3 GEMM, original E8M0 scale bytes"

@@ -173,7 +173,7 @@ def prepare(name, arguments, environment, *, package=None):
     tensors = [value for value in arguments if isinstance(value, torch.Tensor)]
     scalars = [value for value in arguments if not isinstance(value, torch.Tensor)]
     dtypes = (torch.float32, torch.float16, torch.bfloat16, torch.int64, torch.int32, torch.int8,
-              torch.uint8, torch.float8_e4m3fn)
+              torch.uint8, getattr(torch, "float8_e4m3fn", None))
     if any(value.device.type != "cpu" or not value.is_contiguous() for value in tensors):
         raise ValueError("this ATen native binding requires contiguous CPU inputs")
     if name == "adamw" and (scalars[3] != 1-scalars[1] or scalars[4] != 1-scalars[2]):

@@ -93,9 +93,14 @@ def data(name, case, seed):
         )
         return q, k, v, offsets, indices, lengths, splits, d**-0.5
     if name == "scaled_fp8_gemm":
+        fp8_dt = getattr(torch, "float8_e4m3fn", None)
+        if fp8_dt is None:
+            from ..model import EnvironmentUnavailable
+
+            raise EnvironmentUnavailable(f"PyTorch {torch.__version__} lacks float8_e4m3fn")
         return (
-            normal((size, 64), torch.float32).to(torch.float8_e4m3fn),
-            normal((64, 128), torch.float32).to(torch.float8_e4m3fn),
+            normal((size, 64), torch.float32).to(fp8_dt),
+            normal((64, 128), torch.float32).to(fp8_dt),
             1.0,
             1.0,
         )
