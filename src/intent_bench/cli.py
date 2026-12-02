@@ -38,6 +38,10 @@ def main(argv=None):
     report = commands.add_parser("report")
     report.add_argument("run")
     report.add_argument("--output",type=Path)
+    validate = commands.add_parser("validate",help="Run correctness oracle on a captured --defer-oracle run directory")
+    validate.add_argument("run",type=Path)
+    validate.add_argument("--oracle-env",required=True)
+    validate.add_argument("--timeout",type=float,default=None)
     sb_cmd = commands.add_parser("scoreboard",help="Maintain scoreboard summaries across README and site pages")
     sb_sub = sb_cmd.add_subparsers(dest="scoreboard_action",required=True)
     sb_sync = sb_sub.add_parser("sync-readme",help="Refresh or check marked scoreboard summary blocks from CSV")
@@ -60,6 +64,7 @@ def main(argv=None):
     run.add_argument("--param",action="append",default=[])
     run.add_argument("--check-only",action="store_true")
     run.add_argument("--oracle-env",help="Run the existing correctness oracle on transported actual inputs/results")
+    run.add_argument("--defer-oracle",action="store_true",help="Capture actual inputs and outputs under artifacts/oracle without running the oracle in-place")
     run.add_argument("--jobs",type=int,default=1)
     run.add_argument("--samples",type=int)
     run.add_argument("--warmup",type=int)
@@ -128,6 +133,13 @@ def main(argv=None):
         results.write_html(results.read(path),output,source=path/"results.json" if path.is_dir() else path)
         print(output.resolve())
         return 0
+    if args.command == "validate":
+        from .environments import load_environment
+        from .oracle import validate_run_directory
+        outcome = validate_run_directory(args.run,load_environment(args.oracle_env),timeout=args.timeout)
+        print(results.table(outcome.results))
+        print(f"Results: {outcome.directory}")
+        return outcome.exit_code
     if args.command == "scoreboard":
         from .doc_sync import (
             check_legacy_doc_phrases,
@@ -225,7 +237,7 @@ def main(argv=None):
         parser.error("run requires a workload and explicit --impl")
     outcome = execute(RunRequest(args.workload,selected,env,settings,args.baseline,
         tuple(args.case or ()),dict(_assignment(item) for item in args.param),args.seed,args.output,
-        timeout=args.timeout,oracle_environment=oracle_env))
+        timeout=args.timeout,oracle_environment=oracle_env,defer_oracle=bool(args.defer_oracle)))
     print(results.table(outcome.results))
     print(f"Results: {outcome.directory}")
     return outcome.exit_code

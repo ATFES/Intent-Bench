@@ -89,7 +89,8 @@ def execute_local(request):
                 rows = benchmark(workload, request.implementations, environment=request.environment,
                              measurement=request.measurement, baseline=request.baseline, seed=request.seed,
                              observer=observe,
-                             oracle_output=directory / "artifacts" / "oracle" if request.oracle_environment is not None else None)
+                             oracle_output=directory / "artifacts" / "oracle"
+                             if (request.oracle_environment is not None or request.defer_oracle) else None)
             if profile is not None:
                 for row in rows:
                     row.metadata.setdefault("cold_compile",profile)
