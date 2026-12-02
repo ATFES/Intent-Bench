@@ -184,11 +184,30 @@ def qkv_projection(x, weights):
     return torch.stack(tuple((values @ weight.float()).to(x.dtype) for weight in weights))
 
 
+def _scaled_dot_product_attention(query, key, value, *, attn_mask=None, is_causal=False, scale=None):
+    sdpa = getattr(F, "scaled_dot_product_attention", None)
+    if sdpa is not None:
+        return sdpa(query, key, value, attn_mask=attn_mask, is_causal=is_causal, scale=scale)
+    s = (query.size(-1) ** -0.5) if scale is None else scale
+    scores = torch.matmul(query, key.transpose(-2, -1)) * s
+    if is_causal:
+        q_len, k_len = query.size(-2), key.size(-2)
+        causal_mask = torch.ones((q_len, k_len), dtype=torch.bool, device=query.device).triu(1)
+        scores = scores.masked_fill(causal_mask, float("-inf"))
+    if attn_mask is not None:
+        if attn_mask.dtype == torch.bool:
+            scores = scores.masked_fill(~attn_mask, float("-inf"))
+        else:
+            scores = scores + attn_mask
+    probs = torch.softmax(scores, dim=-1)
+    return torch.matmul(probs, value)
+
+
 def flash_attention_bf16_fwd(query, key, value, scale):
     group = query.shape[1] // key.shape[1]
     keys = key.repeat_interleave(group, dim=1).float()
     values = value.repeat_interleave(group, dim=1).float()
-    return F.scaled_dot_product_attention(query.float(), keys, values, is_causal=True, scale=scale).to(query.dtype)
+    return _scaled_dot_product_attention(query.float(), keys, values, is_causal=True, scale=scale).to(query.dtype)
 
 
 def continuous_gqa_decode(query, key, value, valid_mask, scale):
@@ -1230,8 +1249,7 @@ def mamba_chunk_state_fwd(state_basis, x, dt, cumulative_decay):
 
 
 def causal_attention_f32(q, k, v, scale):
-    return torch.nn.functional.scaled_dot_product_attention(
-        q, k, v, is_causal=True, scale=scale)
+    return _scaled_dot_product_attention(q, k, v, is_causal=True, scale=scale)
 
 
 def causal_linear_attention_f32(q, k, v):

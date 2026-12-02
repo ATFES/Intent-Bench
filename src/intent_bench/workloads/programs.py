@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import lru_cache
 
 from compilerinfra_bench import attach_device_call, cnrt_timer, sample_timer
 
@@ -83,6 +84,28 @@ def _q4_reference(values, env, implementation):
 
     call.metadata.update(author_program="q4_projection", input_profile="V2 author program")
     return call
+
+
+@lru_cache(maxsize=None)
+def _cpu_fp16_op_supported(op_name: str) -> bool:
+    import torch
+
+    try:
+        if op_name == "mm":
+            a = torch.zeros((1, 1), dtype=torch.float16)
+            torch.mm(a, a)
+        elif op_name == "bmm":
+            a = torch.zeros((1, 1, 1), dtype=torch.float16)
+            torch.bmm(a, a)
+        elif op_name == "relu":
+            torch.relu(torch.zeros((1,), dtype=torch.float16))
+        elif op_name == "softmax":
+            torch.softmax(torch.zeros((1, 1), dtype=torch.float16), dim=-1)
+        else:
+            raise ValueError(f"Unknown CPU FP16 probe op: {op_name!r}")
+        return True
+    except RuntimeError:
+        return False
 
 
 def prepare_program_reference(name, values, env, implementation="torch", *, allow_subnormal_ftz=False):
@@ -319,9 +342,15 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
             function = lambda: softmax(x)
             source = "ATen FP32 exp, sum and div"
         elif name == "relu":
-            function = lambda: torch.relu(x)
+            if device == "cpu" and x.dtype == torch.float16 and not _cpu_fp16_op_supported("relu"):
+                function = lambda: torch.relu(x.float()).to(x.dtype)
+            else:
+                function = lambda: torch.relu(x)
         elif name == "softmax":
-            function = lambda: torch.softmax(x, dim=-1)
+            if device == "cpu" and x.dtype == torch.float16 and not _cpu_fp16_op_supported("softmax"):
+                function = lambda: torch.softmax(x.float(), dim=-1).to(x.dtype)
+            else:
+                function = lambda: torch.softmax(x, dim=-1)
         elif name == "transpose":
             function = lambda: x.t().contiguous()
         elif name == "embedding":
@@ -331,10 +360,16 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
                 x, (x.shape[-1],), arguments[1], arguments[2], arguments[4]
             )
         elif name == "gemm":
-            function = lambda: torch.mm(x, arguments[1])
+            if device == "cpu" and x.dtype == torch.float16 and not _cpu_fp16_op_supported("mm"):
+                function = lambda: torch.mm(x.float(), arguments[1].float()).to(x.dtype)
+            else:
+                function = lambda: torch.mm(x, arguments[1])
         elif name == "batched_gemm":
-            if device == "cpu" and not allow_subnormal_ftz:
-                function = lambda: torch.bmm(x.float(), arguments[1].float()).to(torch.bfloat16)
+            if device == "cpu" and (
+                not allow_subnormal_ftz
+                or (x.dtype == torch.float16 and not _cpu_fp16_op_supported("bmm"))
+            ):
+                function = lambda: torch.bmm(x.float(), arguments[1].float()).to(x.dtype)
             else:
                 function = lambda: torch.bmm(x, arguments[1])
         else:

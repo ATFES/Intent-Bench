@@ -650,3 +650,41 @@ def test_scoreboard_populates_mlu370_unpaired_reasons_without_blank_no_reference
         )
         is None
     )
+
+
+def test_legacy_pytorch_cpu_fp16_and_sdpa_dual_oracles(monkeypatch):
+    """Verify MLU370 (PyTorch 1.13) CPU dual-oracle fallbacks for FP16 ops and missing SDPA."""
+    from contextlib import nullcontext
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as F
+    import intent_bench.engine as engine_mod
+    from intent_bench.engine import execute_dual_oracle
+    from intent_bench.references import pytorch_cpu
+    from intent_bench.workloads import programs as programs_mod
+
+    monkeypatch.setattr(engine_mod, "device_window", lambda *_a, **_kw: nullcontext())
+    env = Environment(device="mlu:0")
+
+    # 1. Baseline references on modern PyTorch before patching
+    modern_refs = {}
+    for wname in ("program/gemm", "program/batched_gemm", "program/attention", "program/relu", "program/transpose"):
+        wl = load_workload(wname)
+        case = wl.cases[0]
+        inp = wl.inputs(case, 0)
+        modern_refs[wname] = execute_dual_oracle(wl, case, inp, env)
+
+    # 2. Simulate PyTorch 1.13 CPU: no Half mm/bmm/relu/softmax and no F.scaled_dot_product_attention
+    monkeypatch.setattr(programs_mod, "_cpu_fp16_op_supported", lambda _op: False)
+    monkeypatch.delattr(F, "scaled_dot_product_attention", raising=False)
+    monkeypatch.delattr(pytorch_cpu.F, "scaled_dot_product_attention", raising=False)
+
+    for wname, (ref_exp, ref_fp64, _) in modern_refs.items():
+        wl = load_workload(wname)
+        case = wl.cases[0]
+        inp = wl.inputs(case, 0)
+        exp, fp64_exp, _ = execute_dual_oracle(wl, case, inp, env)
+        assert exp.dtype == ref_exp.dtype, f"{wname}: expected {ref_exp.dtype}, got {exp.dtype}"
+        assert fp64_exp.dtype == torch.float64, f"{wname}: expected float64 fp64_oracle, got {fp64_exp.dtype}"
+        verdict = evaluate_outputs(exp, ref_exp, ref_fp64)
+        assert verdict.passed, f"{wname}: {verdict.summary}"
+        torch.testing.assert_close(fp64_exp, ref_fp64, rtol=1e-12, atol=1e-12)
