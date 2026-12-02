@@ -1,5 +1,6 @@
 """Prepared ATen CPU calls through libtorch, timed without Python submission."""
 import ctypes as C
+import fcntl
 from functools import cache
 import json
 import os
@@ -50,6 +51,7 @@ def library(root, compiler, onednn=False, dnnl_prefix=None, *, aoti=False, vllm=
         )
     )
     cached = parent / variant
+    lock_path = parent / (variant + ".lock")
     source = Path(__file__).parents[1]/"native/aten_cpu.cpp"
     sources = [source]
     head = [
@@ -85,59 +87,64 @@ def library(root, compiler, onednn=False, dnnl_prefix=None, *, aoti=False, vllm=
     }
     so_file = cached / "aten.so"
     meta_file = cached / "command.json"
-    build = None
-    if so_file.is_file() and meta_file.is_file():
+
+    def _is_reusable():
+        if not (so_file.is_file() and meta_file.is_file()):
+            return False
         try:
             saved = json.loads(meta_file.read_text())
             so_mtime = so_file.stat().st_mtime_ns
-            if saved == spec and all(src.stat().st_mtime_ns <= so_mtime for src in sources):
-                build = cached
+            return saved == spec and all(src.stat().st_mtime_ns <= so_mtime for src in sources)
         except (OSError, ValueError):
-            build = None
-    if build is None:
-        tmp = Path(tempfile.mkdtemp(prefix=variant + "-", dir=parent))
-        build_head = list(head)
-        build_tail = list(tail)
-        if onednn:
-            # Compile against the system oneDNN headers separately from libtorch's
-            # bundled private headers. The bridge exposes only its own plain C ABI.
-            matrix_source = source.with_name("onednn_matmul.cpp")
-            matrix_object = tmp / "onednn_matmul.o"
-            include = ["-I" + str(Path(dnnl_prefix) / "include")] if dnnl_prefix else []
-            result = subprocess.run(
-                [compiler, "-std=c++17", "-O3", "-fPIC", *include, "-c", str(matrix_source), "-o", str(matrix_object)],
-                text=True,
-                capture_output=True,
-                timeout=600,
-            )
-            (tmp / "onednn-compile.log").write_text(result.stdout + result.stderr)
-            if result.returncode:
-                from ..source_support import PipelineStageError
-                raise PipelineStageError(
-                    "source_native_compilation",
-                    f"oneDNN 3.x development headers are required (environment option dnnl_prefix); "
-                    f"see {tmp / 'onednn-compile.log'}\n{result.stderr}",
-                )
-            if dnnl_prefix:
-                directory = str(Path(dnnl_prefix) / "lib")
-                build_tail = ["-L" + directory, "-Wl,-rpath," + directory] + build_tail
-            build_head += ["-DINTENT_BENCH_ONEDNN", str(matrix_object)]
-            build_tail += ["-ldnnl"]
-        command = [*build_head, "-o", str(tmp / "aten.so"), *build_tail]
-        result = subprocess.run(command, text=True, capture_output=True, timeout=600)
-        (tmp / "compile.log").write_text(result.stdout + result.stderr)
-        if result.returncode:
-            from ..source_support import PipelineStageError
-            raise PipelineStageError(
-                "source_native_compilation",
-                f"ATen binding build failed: {tmp / 'compile.log'}\n{result.stderr}",
-            )
-        (tmp / "command.json").write_text(json.dumps(spec))
-        cached.mkdir(parents=True, exist_ok=True)
-        for fname in ("compile.log", "aten.so", "command.json"):
-            os.replace(tmp / fname, cached / fname)
-        shutil.rmtree(tmp, ignore_errors=True)
-        build = cached
+            return False
+
+    if not _is_reusable():
+        with lock_path.open("a+") as lock_fd:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            if not _is_reusable():
+                tmp = Path(tempfile.mkdtemp(prefix=variant + "-", dir=parent))
+                build_head = list(head)
+                build_tail = list(tail)
+                if onednn:
+                    # Compile against the system oneDNN headers separately from libtorch's
+                    # bundled private headers. The bridge exposes only its own plain C ABI.
+                    matrix_source = source.with_name("onednn_matmul.cpp")
+                    matrix_object = tmp / "onednn_matmul.o"
+                    include = ["-I" + str(Path(dnnl_prefix) / "include")] if dnnl_prefix else []
+                    result = subprocess.run(
+                        [compiler, "-std=c++17", "-O3", "-fPIC", *include, "-c", str(matrix_source), "-o", str(matrix_object)],
+                        text=True,
+                        capture_output=True,
+                        timeout=600,
+                    )
+                    (tmp / "onednn-compile.log").write_text(result.stdout + result.stderr)
+                    if result.returncode:
+                        from ..source_support import PipelineStageError
+                        raise PipelineStageError(
+                            "source_native_compilation",
+                            f"oneDNN 3.x development headers are required (environment option dnnl_prefix); "
+                            f"see {tmp / 'onednn-compile.log'}\n{result.stderr}",
+                        )
+                    if dnnl_prefix:
+                        directory = str(Path(dnnl_prefix) / "lib")
+                        build_tail = ["-L" + directory, "-Wl,-rpath," + directory] + build_tail
+                    build_head += ["-DINTENT_BENCH_ONEDNN", str(matrix_object)]
+                    build_tail += ["-ldnnl"]
+                command = [*build_head, "-o", str(tmp / "aten.so"), *build_tail]
+                result = subprocess.run(command, text=True, capture_output=True, timeout=600)
+                (tmp / "compile.log").write_text(result.stdout + result.stderr)
+                if result.returncode:
+                    from ..source_support import PipelineStageError
+                    raise PipelineStageError(
+                        "source_native_compilation",
+                        f"ATen binding build failed: {tmp / 'compile.log'}\n{result.stderr}",
+                    )
+                (tmp / "command.json").write_text(json.dumps(spec))
+                cached.mkdir(parents=True, exist_ok=True)
+                for fname in ("compile.log", "aten.so", "command.json"):
+                    os.replace(tmp / fname, cached / fname)
+                shutil.rmtree(tmp, ignore_errors=True)
+    build = cached
     native = C.CDLL(str(build/"aten.so"))
     native.bench_aten_create.argtypes = [C.c_int, C.c_int, C.c_int, C.POINTER(C.c_void_p),
         C.POINTER(C.c_int), C.POINTER(C.c_int64), C.POINTER(C.c_int64), C.POINTER(C.c_int64),

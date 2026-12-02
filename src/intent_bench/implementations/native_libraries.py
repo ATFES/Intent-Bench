@@ -428,15 +428,26 @@ class _GgmlOperator:
 
     def result(self) -> Any:
         if self.kind == 6:
-            import torch
+            from importlib.util import find_spec
 
             self.lib.bench_output(self.context, self.output.ctypes.data, 0)
             self.lib.bench_state_output(self.context, self.state.ctypes.data)
-            scores = (
-                torch.frombuffer(bytearray(self.output.tobytes()), dtype=torch.bfloat16)
-                .reshape(self.output.shape)
-                .clone()
-            )
+            try:
+                has_torch = find_spec("torch") is not None
+            except (ImportError, ValueError):
+                has_torch = False
+            if has_torch:
+                import torch
+
+                scores = (
+                    torch.frombuffer(bytearray(self.output.tobytes()), dtype=torch.bfloat16)
+                    .reshape(self.output.shape)
+                    .clone()
+                )
+            else:
+                import ml_dtypes
+
+                scores = self.output.copy().view(ml_dtypes.bfloat16)
             return scores, self.state.copy()
         self.lib.bench_output(self.context, self.output.ctypes.data, int(self.reference))
         return self.output.copy()

@@ -24,7 +24,7 @@ class Error(ct.Structure):
     _fields_ = [('status', ct.c_int), ('message', ct.c_char * 1024)]
 
 
-def prepare(reference, arguments, outputs, bindings, env, *, meta=(), use_matrix=False):
+def prepare(reference, arguments, outputs, bindings, env, *, meta=(), use_matrix=False, mutates_inputs=False):
     from triton.runtime.weft.buffer import Buffer
     from triton.backends.weft.driver import WeftDriver
     from weft_core import sdk_path
@@ -69,9 +69,11 @@ def prepare(reference, arguments, outputs, bindings, env, *, meta=(), use_matrix
         library = ct.CDLL(str(library_path))
         library.prepare.argtypes = [ct.c_char_p, ct.POINTER(View), ct.c_size_t, ct.POINTER(Error)]
         library.prepare.restype = ct.c_void_p
-        for name in ('launch', 'release', 'measure'):
+        for name in ('launch', 'release'):
             getattr(library, name).argtypes = [ct.c_void_p]
-            getattr(library, name).restype = ct.c_double if name == 'measure' else None
+            getattr(library, name).restype = None
+        library.measure.argtypes = [ct.c_void_p, ct.c_size_t]
+        library.measure.restype = ct.c_double
         library.validate.argtypes = [ct.c_void_p, ct.POINTER(Error)]
         library.validate.restype = ct.c_int
         views = []
@@ -102,16 +104,20 @@ def prepare(reference, arguments, outputs, bindings, env, *, meta=(), use_matrix
             np.copyto(data, initial)
 
     class Timer:
-        def run(self):
+        supports_repeat = True
+
+        def run(self, repeat=1):
             validate()
-            return state['library'].measure(state['handle'])
+            return state['library'].measure(state['handle'], max(1, int(repeat)))
 
     def close():
         if state:
             state['library'].release(state['handle'])
             state.clear()
 
+    timer = Timer()
     return PreparedCall(launch, lambda: output[0] if len(output) == 1 else tuple(output),
                         compile=compile_call, reset=reset, close=close, device='cpu',
-                        native_measure=lambda settings: sample_timer(Timer(), settings, reset, metadata=metadata),
+                        native_measure=lambda settings: sample_timer(
+                            timer, settings, reset if mutates_inputs else None, metadata=metadata),
                         timing='cpu_native_monotonic', metadata=metadata, owners=(buffers, owners))

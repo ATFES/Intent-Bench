@@ -1,4 +1,5 @@
 #include <weft/runtime.h>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <dlfcn.h>
@@ -66,9 +67,13 @@ extern "C" int validate(Call *call, weft_error *error) {
   return weft_kernel_check_thread(call->kernel, error);
 }
 extern "C" void launch(Call *call) { call->dispatch(call->entry, call->arguments); }
-extern "C" double measure(Call *call) {
+extern "C" double measure(Call *call, size_t repeat) {
+  if (repeat == 0) repeat = 1;
   const auto start = std::chrono::steady_clock::now();
-  launch(call);
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  for (size_t i = 0; i < repeat; ++i) {
+    launch(call);
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+  }
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / static_cast<double>(repeat);
 }
 extern "C" void release(Call *call) { delete call; }
