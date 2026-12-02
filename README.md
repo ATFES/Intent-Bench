@@ -8,59 +8,49 @@ Intent 负责本机 JIT、目标探测、编译、ABI 绑定与执行；Bench �
 
 ## 目标机就地安装与运行
 
-`Intent-Bench` 依赖公开仓 `Tianchen-ai/compilerinfra` 中的领域无关评测骨架包 `compilerinfra-bench`，全部编译、验数与计时都在目标机本地进程完成（不再通过跨机 `scp`/`npy`/Base64 分发）。
+`intentdsl-bench` 与底层评测骨架包 `compilerinfra-bench`、`intentdsl` 均已发布至 PyPI，全部编译、验数与计时都在目标机本地进程完成（不再通过跨机 `scp`/`npy`/Base64 分发）。作者算子从 `Intent` 源码仓 `examples/<领域>/` 加载（设置 `INTENT_ROOT`）。
 
 ### GPU / CPU 目标机
 
-在并列克隆 `compilerinfra`、`Intent` 与 `Intent-Bench` 的目标机环境中：
+在目标机上直接通过 `pip` 安装预编译包，并指向克隆好的 `Intent` 仓库：
 
 ```sh
-python -m pip install ../compilerinfra/python ../compilerinfra/bench
-python -m pip install -e .
+python -m pip install "intentdsl[cuda,cpu]" intentdsl-bench
+git clone https://github.com/Tianchen-ai/Intent.git
+git clone https://github.com/Tianchen-ai/Intent-Bench.git
+cd Intent-Bench
 export INTENT_ROOT="$PWD/../Intent"
 intent-bench describe softmax
 intent-bench run softmax --env examples/environments/gpu.json --case 64x1024-float16 --impl intent-v2:triton,triton --baseline triton --check-only
 intent-bench run softmax --env examples/environments/gpu.json --case 64x1024-float16 --impl intent-v2:triton,triton --baseline triton
 ```
 
-若仅克隆本仓独立使用，可直接从公开仓库子目录安装 `compilerinfra-bench`：
+本地开发修改本仓时，可执行 `python -m pip install -e .` 覆盖为可编辑安装。
+
+### MLU370 目标机
+
+MLU370（glibc ≥2.28）复用同一个 `intentdsl` `manylinux_2_28_x86_64` wheel，无需安装 LLVM/MLIR SDK；在已装好 Cambricon NeuWare（默认 `/usr/local/neuware`）与 `torch_mlu` 的环境中直接 `pip` 安装并就地运行：
 
 ```sh
-python -m pip install "compilerinfra-bench @ git+https://github.com/Tianchen-ai/compilerinfra.git#subdirectory=bench"
-python -m pip install -e .
-```
-
-### MLU370 目标机（源码安装与就地运行）
-
-预编译 wheel 尚未发布前，在已安装 Cambricon NeuWare（默认 `/usr/local/neuware`）与 `torch_mlu` 的 MLU370 机器上从源码构建 `compilerinfra` SDK 与 `Intent` CMake 工程，再安装 Python 包并就地执行 `intent-bench`：
-
-```sh
-# 1. 构建并安装 CompilerInfra CMake SDK 与 Python 包
-cmake -S compilerinfra -B build/compilerinfra -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX="$PWD/.prefix"
-cmake --build build/compilerinfra && cmake --install build/compilerinfra
-python -m pip install ./compilerinfra/python ./compilerinfra/bench
-
-# 2. 构建 Intent 原生编译器并安装 Python 包
-cmake -S Intent -B build/intent -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="$PWD/.prefix" \
-  -DCMAKE_INSTALL_PREFIX="$PWD/.prefix"
-cmake --build build/intent && cmake --install build/intent
-python -m pip install -e ./Intent/frontend/python
-
-# 3. 安装 Intent-Bench 并在 MLU370 本机就地执行 BANG C 验数与计时
-python -m pip install -e ./Intent-Bench
+python -m pip install intentdsl intentdsl-bench
 export NEUWARE_HOME="${NEUWARE_HOME:-/usr/local/neuware}"
-export INTENT_ROOT="$PWD/Intent"
+export INTENT_ROOT="$PWD/../Intent"
 intent-bench run softmax \
-  --env ./Intent-Bench/examples/environments/mlu.json \
-  --compiler "$PWD/.prefix/bin/intent-compile" \
+  --env examples/environments/mlu.json \
   --case 64x1024-float16 \
   --impl intent-v2:bangc,cnnl \
   --baseline cnnl \
   --option '{"compilerinfra":{"semantic_tier":"approximate_div"}}'
+```
+
+### SG2044 / riscv64 目标机
+
+SG2044（glibc ≥2.38，Python 3.10–3.11）升级 `pip>=24.2` 后可直接从 PyPI 安装原生 `manylinux_2_38_riscv64` 的 `"intentdsl[cpu]"` 与 `intentdsl-bench`：
+
+```sh
+python -m pip install -U "pip>=24.2"
+python -m pip install "intentdsl[cpu]" intentdsl-bench
+intentdsl doctor --backend weft
 ```
 
 输出根目录默认遵循 XDG 规范（`${XDG_STATE_HOME:-~/.local/state}/intent-bench`），也可通过 `INTENT_BENCH_OUTPUT_ROOT`、`--output-root` 或 `~/.config/intent-bench/config.json` 中的 `{"output_root":"/absolute/path"}` 覆盖。
