@@ -4,6 +4,7 @@ import numpy as np
 
 from ..model import Case, Workload
 from ..providers import provider_implementations
+from ._variant_inputs import numpy_dtype, row_shape
 
 
 def _numpy(name, x):
@@ -53,7 +54,7 @@ def build(name="softmax"):
 
     def inputs(case, seed):
         p = case.parameters
-        return (np.random.default_rng(seed).normal(size=(p["rows"], p["columns"])).astype(p["dtype"]),)
+        return (np.random.default_rng(seed).normal(size=row_shape(p)).astype(numpy_dtype(p["dtype"])),)
 
     impls = provider_implementations(name)
     from ..implementations.intent_v2 import registrations as v2_registrations
@@ -85,10 +86,6 @@ def build(name="softmax"):
         impls,
         oracle=lambda case, args: _numpy(name, *args),
         family="reduction" if name == "softmax" else "elementwise",
-        work=lambda case: {
-            "bytes": 2
-            * case.parameters["rows"]
-            * case.parameters["columns"]
-            * np.dtype(case.parameters["dtype"]).itemsize
-        },
+        work=lambda case: {"bytes": 2 * int(np.prod(row_shape(case.parameters)))
+                           * np.dtype(numpy_dtype(case.parameters["dtype"])).itemsize},
     )

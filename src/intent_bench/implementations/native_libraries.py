@@ -412,8 +412,12 @@ class _GgmlOperator:
         else:
             a = np.ascontiguousarray(a)
             b = np.ascontiguousarray(b)
+            if a.dtype != np.float32 or b.dtype != np.float32:
+                from ..model import UnsupportedSignature
+
+                raise UnsupportedSignature(f"GGML {operation} requires float32 operands; got {a.dtype}, {b.dtype}")
             m, k = b.shape
-            n = a.shape[0]
+            n = k if self.kind == 2 else a.shape[0]
         self.a = a
         self.b = b
         self._keepalive = (a, b)

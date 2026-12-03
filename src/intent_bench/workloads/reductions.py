@@ -86,15 +86,18 @@ def _inputs(name, case, seed):
 
     if name == "cross_entropy":
         m, v = p["rows"], p["vocab"]
-        logits = bf16_tensor(rng, (m, v), 1.0)
-        targets = wrap_array(rng.integers(0, v, size=(m,), dtype=np.int32))
-        grad_loss = wrap_array(rng.uniform(0.1, 1.5, size=(m,)).astype(np.float32))
+        batch = tuple(p.get("batch_shape", (m,)))
+        logits = bf16_tensor(rng, (*batch, v), 1.0)
+        targets = wrap_array(rng.integers(0, v, size=batch, dtype=np.int32))
+        grad_loss = wrap_array(rng.uniform(0.1, 1.5, size=batch).astype(np.float32))
+        targets, grad_loss = targets.reshape(batch), grad_loss.reshape(batch)
         return (logits, targets, grad_loss)
 
     if name == "log_softmax_kl":
         m, v = p["rows"], p["vocab"]
-        logits = wrap_array(rng.standard_normal((m, v), dtype=np.float32))
-        scores = rng.standard_normal((m, v), dtype=np.float32) * 0.8
+        shape = (*p.get("batch_shape", (m,)), v)
+        logits = wrap_array(rng.standard_normal(shape, dtype=np.float32))
+        scores = rng.standard_normal(shape, dtype=np.float32) * 0.8
         scores -= scores.max(axis=-1, keepdims=True)
         probs = np.exp(scores)
         probs /= probs.sum(axis=-1, keepdims=True)
@@ -103,7 +106,7 @@ def _inputs(name, case, seed):
     if name == "layer_norm_welford":
         r, c, eps = p["rows"], p["cols"], p["eps"]
         return (
-            wrap_array(rng.standard_normal((r, c), dtype=np.float32)),
+            wrap_array(rng.standard_normal((*p.get("batch_shape", (r,)), c), dtype=np.float32)),
             wrap_array(rng.standard_normal((c,), dtype=np.float32) * 0.5 + 1.0),
             wrap_array(rng.standard_normal((c,), dtype=np.float32) * 0.1),
             float(eps),
@@ -124,9 +127,10 @@ def _inputs(name, case, seed):
 
     if name == "rms_norm_backward":
         r, c, eps = p["rows"], p["cols"], p["eps"]
+        shape = (*p.get("batch_shape", (r,)), c)
         return (
-            bf16_tensor(rng, (r, c), 1.0),
-            bf16_tensor(rng, (r, c), 1.0),
+            bf16_tensor(rng, shape, 1.0),
+            bf16_tensor(rng, shape, 1.0),
             bf16_tensor(rng, (c,), 0.5, bias=1.0),
             1.0 / float(c),
             float(eps),
@@ -208,8 +212,8 @@ def _oracle(name, case, data):
             x0, x1 = xn[..., :64], xn[..., 64:]
             cf = cos.float()[None, None, :, :]
             sf = sin.float()[None, None, :, :]
-            y0 = (x0 * cf - x1 * sf).to(torch.bfloat16)
-            y1 = (x1 * cf + x0 * sf).to(torch.bfloat16)
+            y0 = (x0 * cf - x1 * sf).to(x.dtype)
+            y1 = (x1 * cf + x0 * sf).to(x.dtype)
             return torch.cat((y0, y1), dim=-1)
 
         return norm_rope(q, qw), norm_rope(k, kw)
@@ -223,8 +227,8 @@ def _oracle(name, case, data):
         normed = xf * rstd
         wdy = dyf * wf
         proj = (wdy * normed).sum(dim=-1, keepdim=True) * inv_n
-        dx = ((wdy - normed * proj) * rstd).to(torch.bfloat16)
-        dw = (dyf * normed).sum(dim=0)
+        dx = ((wdy - normed * proj) * rstd).to(x.dtype)
+        dw = (dyf * normed).reshape(-1, weight.numel()).sum(dim=0)
         return dx, dw
 
     if name == "fused_add_rms_norm":

@@ -207,10 +207,12 @@ def build(name):
     def inputs(case, seed):
         rng = np.random.default_rng(seed)
         p = case.parameters
-        return (
+        from ._variant_inputs import cast_primary
+        data = (
             rng.normal(size=(p["n"], p["k"])).astype("float32"),
             rng.normal(size=(p["m"], p["k"])).astype("float32"),
         )
+        return cast_primary(data, "float32", p.get("dtype", "float32"))
 
     def prepare_oracle(case, data, env):
         from ..implementations.native_libraries import ggml

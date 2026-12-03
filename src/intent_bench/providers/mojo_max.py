@@ -43,6 +43,12 @@ def _prepare_cpu_mojo(name: str, case, x, env):
 
 def _prepare_advanced_mojo(name: str, case, args, env):
     from ..implementations.advanced_mojo import prepare
+    from ..model import UnsupportedSignature
+    from ..workloads.semantics import SEMANTICS
+
+    expected = SEMANTICS["advanced/" + name].dtype
+    if str(args[0].dtype) != "torch." + expected:
+        raise UnsupportedSignature(f"native Mojo {name} accepts {expected}, got {args[0].dtype}")
 
     call = prepare(name, args, env)
     if name == "mamba3_siso_forward":

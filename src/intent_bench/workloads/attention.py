@@ -202,10 +202,11 @@ def _inputs(name, case, seed):
             p["seq"],
             p["head_dim"],
         )
+        batch = tuple(p.get("batch_shape", (b,)))
         return (
-            bf16_tensor(rng, (b, hq, s, d), 0.5),
-            bf16_tensor(rng, (b, hk, s, d), 0.5),
-            bf16_tensor(rng, (b, hk, s, d), 0.5),
+            bf16_tensor(rng, (*batch, hq, s, d), 0.5),
+            bf16_tensor(rng, (*batch, hk, s, d), 0.5),
+            bf16_tensor(rng, (*batch, hk, s, d), 0.5),
             1.0 / math.sqrt(d),
         )
     if name == "retention_recurrence":
@@ -219,24 +220,28 @@ def _inputs(name, case, seed):
             1.0 / math.sqrt(d),
         )
     if name == "grouped_flash_decode":
+        seq = p.get("seq", 8192)
         q = bf16_tensor(rng, (8, 32, 1, 128), 1.0)
-        k = bf16_tensor(rng, (8, 8, 8192, 128), 1.0)
-        v = bf16_tensor(rng, (8, 8, 8192, 128), 1.0)
+        k = bf16_tensor(rng, (8, 8, seq, 128), 1.0)
+        v = bf16_tensor(rng, (8, 8, seq, 128), 1.0)
         return (q, k, v, 128**-0.5)
     if name == "paged_mla_decode_partials":
+        pages_per_batch = p.get("pages", 512)
+        total_pages = 8 * pages_per_batch
         q = f16_tensor(rng, (8, 128, 512), 1.0)
         qr = f16_tensor(rng, (8, 128, 64), 1.0)
-        k = f16_tensor(rng, (4096, 16, 1, 512), 1.0)
-        kr = f16_tensor(rng, (4096, 16, 1, 64), 1.0)
-        offsets = wrap_array(np.arange(0, 4097, 512, dtype=np.int32))
-        pages = wrap_array(np.arange(4096, dtype=np.int32))
-        lengths = wrap_array(np.full((8,), 8192, dtype=np.int32))
+        k = f16_tensor(rng, (total_pages, 16, 1, 512), 1.0)
+        kr = f16_tensor(rng, (total_pages, 16, 1, 64), 1.0)
+        offsets = wrap_array(np.arange(9, dtype=np.int32) * pages_per_batch)
+        pages = wrap_array(np.arange(total_pages, dtype=np.int32))
+        lengths = wrap_array(np.full((8,), pages_per_batch * 16, dtype=np.int32))
         return (q, qr, k, kr, offsets, pages, lengths, 576**-0.5)
     if name == "flash_attention_backward":
-        q = f16_tensor(rng, (2, 16, 2048, 128), 0.5)
-        k = f16_tensor(rng, (2, 16, 2048, 128), 0.5)
-        v = f16_tensor(rng, (2, 16, 2048, 128), 0.5)
-        dy = f16_tensor(rng, (2, 16, 2048, 128), 0.05)
+        shape = (2, 16, p.get("seq", 2048), 128)
+        q = f16_tensor(rng, shape, 0.5)
+        k = f16_tensor(rng, shape, 0.5)
+        v = f16_tensor(rng, shape, 0.5)
+        dy = f16_tensor(rng, shape, 0.05)
         scale = q.shape[-1] ** -0.5
         if has_torch():
             from ..references.pytorch_cpu import causal_attention_with_log2_lse
@@ -265,8 +270,9 @@ def _oracle(name, case, data):
     if name in ("causal_attention_f32", "causal_linear_attention_f32"):
         q, k, v = (t.detach().cpu().numpy() if hasattr(t, "detach") else np.asarray(t) for t in data[:3])
         if name == "causal_linear_attention_f32":
-            states = np.einsum("bsd,bsv->bsdv", k, v).cumsum(1)
-            return np.einsum("bsd,bsdv->bsv", q, states), states[:, -1]
+            acc = np.float64 if q.dtype == np.float64 else np.float32
+            states = np.einsum("bsd,bsv->bsdv", k.astype(acc), v.astype(acc)).cumsum(1)
+            return np.einsum("bsd,bsdv->bsv", q.astype(acc), states).astype(v.dtype), states[:, -1]
         scores = (q @ k.swapaxes(-1, -2)) * data[3]
         scores = np.where(np.triu(np.ones((q.shape[1], k.shape[1]), dtype=bool), 1), -np.inf, scores)
         probabilities = np.exp(scores - scores.max(-1, keepdims=True))
@@ -286,8 +292,8 @@ def _oracle(name, case, data):
         mask = (k_idx <= q_idx) & (k_idx > (q_idx - window))
         scores = torch.matmul(qf, kf.transpose(-1, -2)) * scale
         scores = scores.masked_fill(~mask[None, None, :, :], float("-inf"))
-        probs = torch.softmax(scores, dim=-1).to(torch.float16).float()
-        return torch.matmul(probs, vf).to(torch.float16)
+        probs = torch.softmax(scores, dim=-1).to(q.dtype).float()
+        return torch.matmul(probs, vf).to(v.dtype)
 
     if name == "alibi_attention":
         q, k, v, slopes, scale = data
@@ -302,22 +308,22 @@ def _oracle(name, case, data):
         causal = k_idx <= q_idx
         scores = torch.matmul(qf, kf.transpose(-1, -2)) * scale + bias[None, :, :, :]
         scores = scores.masked_fill(~causal[None, None, :, :], float("-inf"))
-        probs = torch.softmax(scores, dim=-1).to(torch.bfloat16).float()
-        return torch.matmul(probs, vf).to(torch.bfloat16)
+        probs = torch.softmax(scores, dim=-1).to(q.dtype).float()
+        return torch.matmul(probs, vf).to(v.dtype)
 
     if name == "attention_unscaled_max":
         q, k, v, scale = data
         qf, kf, vf = q.float(), k.float(), v.float()
-        group = q.shape[1] // k.shape[1]
-        kf = kf.repeat_interleave(group, dim=1)
-        vf = vf.repeat_interleave(group, dim=1)
-        s = q.shape[2]
+        group = q.shape[-3] // k.shape[-3]
+        kf = kf.repeat_interleave(group, dim=-3)
+        vf = vf.repeat_interleave(group, dim=-3)
+        s = q.shape[-2]
         q_idx = torch.arange(s)[:, None]
-        k_idx = torch.arange(k.shape[2])[None, :]
+        k_idx = torch.arange(k.shape[-2])[None, :]
         scores = torch.matmul(qf, kf.transpose(-1, -2)) * scale
-        scores = scores.masked_fill(~(k_idx <= q_idx)[None, None, :, :], float("-inf"))
-        probs = torch.softmax(scores, dim=-1).to(torch.bfloat16).float()
-        return torch.matmul(probs, vf).to(torch.bfloat16)
+        scores = scores.masked_fill(~(k_idx <= q_idx), float("-inf"))
+        probs = torch.softmax(scores, dim=-1).to(q.dtype).float()
+        return torch.matmul(probs, vf).to(v.dtype)
 
     if name == "retention_recurrence":
         from ..references.aten_rows import ordered_retention

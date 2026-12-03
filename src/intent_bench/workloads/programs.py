@@ -184,6 +184,7 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
     dtypes = {
         "f16": torch.float16,
         "f32": torch.float32,
+        "f64": torch.float64,
         "bf16": torch.bfloat16,
         "i8": torch.int8,
         "u8": torch.uint8,
@@ -383,17 +384,17 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
             )
         elif name == "gemm":
             if device == "cpu" and x.dtype == torch.float16 and not _cpu_fp16_op_supported("mm"):
-                function = lambda: torch.mm(x.float(), arguments[1].float()).to(x.dtype)
+                function = lambda: torch.matmul(x.float(), arguments[1].float()).to(x.dtype)
             else:
-                function = lambda: torch.mm(x, arguments[1])
+                function = lambda: torch.matmul(x, arguments[1])
         elif name == "batched_gemm":
             if device == "cpu" and (
                 not allow_subnormal_ftz
                 or (x.dtype == torch.float16 and not _cpu_fp16_op_supported("bmm"))
             ):
-                function = lambda: torch.bmm(x.float(), arguments[1].float()).to(x.dtype)
+                function = lambda: torch.matmul(x.float(), arguments[1].float()).to(x.dtype)
             else:
-                function = lambda: torch.bmm(x, arguments[1])
+                function = lambda: torch.matmul(x, arguments[1])
         else:
             raise NotImplementedError(name)
 
@@ -555,7 +556,7 @@ def build(name):
     return Workload(
         "program/" + name,
         cases,
-        lambda case, seed: author_inputs(name, seed),
+        lambda case, seed: author_inputs(name, seed, case.parameters),
         implementations,
         oracle=oracle,
         fp64_oracle=q4_fp64_oracle if name == "q4_projection" else None,

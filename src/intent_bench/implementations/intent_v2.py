@@ -18,7 +18,8 @@ def prepare(definition, args, env, backend="triton"):
         bound_args = tuple(transfer_to_host(args, "cpu", to_numpy=True))
         entry = "prepared_native_sequence"
     else:
-        bound_args = tuple(transfer_to_device(args, device))
+        from ..workloads._domain_common import transfer_tensors
+        bound_args = transfer_tensors(args, device)
         entry = "prepared_launch"
     return bind_definition(
         definition,

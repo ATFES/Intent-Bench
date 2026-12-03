@@ -149,10 +149,11 @@ def _oracle(name, case, data):
 
     if name == "topk_rows":
         (logits,) = data
-        arr = logits.detach().cpu().numpy()
+        keys = logits.float() if logits.dtype == torch.bfloat16 else logits
+        arr = keys.detach().cpu().numpy()
         idx = np.argsort(-arr, axis=-1, kind="stable")[:, :8].astype(np.int32)
         vals = np.take_along_axis(arr, idx, axis=-1)
-        return torch.from_numpy(vals).to(logits.device), torch.from_numpy(idx).to(logits.device)
+        return torch.from_numpy(vals).to(logits), torch.from_numpy(idx).to(logits.device)
 
     if name == "radix_pass":
         keys, values, divisor = data

@@ -70,8 +70,10 @@ extern "C" void *bench_create(int kind, const void *weight_data, const void *act
     auto op=std::make_unique<Operation>();op->kind=kind;op->m=m;op->n=n;op->k=k;
     const auto *a = static_cast<const float *>(weight_data);
     const auto *b = static_cast<const float *>(activation_data);
-    op->a.resize(n*k);
-    if (!packed_weight) std::copy(a,a+n*k,op->a.begin());
+    if (kind!=2) {
+      op->a.resize(n*k);
+      if (!packed_weight) std::copy(a,a+n*k,op->a.begin());
+    }
     op->b.resize(m*k);
     if (!packed_dot) std::copy(b,b+m*k,op->b.begin());
     op->result.resize(m*n);op->reference.resize(m*n);

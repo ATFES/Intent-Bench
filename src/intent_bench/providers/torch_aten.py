@@ -190,12 +190,13 @@ _ADVANCED_NAMES = (
 
 def _prepare_elementwise_torch(name: str, case, inputs, env):
     import torch
+    from ..workloads._domain_common import to_torch_data
 
     (x,) = inputs
     device = env.device
     if device == "auto":
         device = "cuda:0" if torch.cuda.is_available() else "cpu"
-    t = torch.from_numpy(x).to(device)
+    t = to_torch_data(x).to(device)
     state = {}
 
     def run():
@@ -211,7 +212,8 @@ def _prepare_weighted_rms_torch(case, data, env):
     import torch
     import torch.nn.functional as F
 
-    args = tuple(torch.from_numpy(v).to(env.device) if isinstance(v, np.ndarray) else v for v in data)
+    from ..workloads._domain_common import transfer_tensors
+    args = transfer_tensors(data, env.device)
     x, w, inv, eps = args
     if inv != 1 / x.size(-1):
         raise ValueError("native RMSNorm requires inverse width")

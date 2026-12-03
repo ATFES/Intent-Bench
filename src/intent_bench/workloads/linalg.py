@@ -162,10 +162,13 @@ def _oracle(name, case, data):
 
     if name == "gemm_nt":
         lhs, rhs = data
-        return (lhs.float() @ rhs.float().T).to(torch.float16)
+        acc = torch.float64 if lhs.dtype == torch.float64 else torch.float32
+        return (lhs.to(acc) @ rhs.to(acc).transpose(-1, -2)).to(lhs.dtype)
 
     if name == "triangular_solve":
         l, rhs = data
+        if l.dtype in (torch.float16, torch.bfloat16):
+            return torch.linalg.solve_triangular(l.float(), rhs.float(), upper=False).to(l.dtype)
         return torch.linalg.solve_triangular(l, rhs, upper=False)
 
     if name == "depthwise_conv2d":

@@ -176,10 +176,19 @@ def build(name):
         raise KeyError(name)
     wname = "advanced/" + name
     impls = provider_implementations(wname)
+    def inputs(case, seed):
+        from .semantics import SEMANTICS
+        from ._variant_inputs import cast_primary
+
+        values = data(name, case, seed)
+        if "dtype" in case.parameters:
+            return cast_primary(values, SEMANTICS[wname].dtype, case.parameters["dtype"])
+        return values
+
     return Workload(
         wname,
         [Case("small", {"size": 16}), Case("medium", {"size": 128})],
-        lambda case, seed: data(name, case, seed),
+        inputs,
         impls,
         oracle=lambda case, args: reference(name, args),
         family="advanced/" + name,

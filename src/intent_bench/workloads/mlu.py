@@ -26,11 +26,13 @@ def build(name):
     wname = "mlu/" + name
 
     def inputs(case, seed):
+        from ._variant_inputs import numpy_dtype
         rng = np.random.default_rng(seed)
         p = case.parameters
-        a = rng.normal(size=(p["rows"], p["columns"])).astype("float16")
+        dtype = numpy_dtype(p.get("dtype", "float16"))
+        a = rng.normal(size=(p["rows"], p["columns"])).astype(dtype)
         return (
-            (a, rng.normal(size=(p["columns"], p.get("output_columns", p["columns"]))).astype("float16"))
+            (a, rng.normal(size=(p["columns"], p.get("output_columns", p["columns"]))).astype(dtype))
             if name == "matmul"
             else (a,)
         )
@@ -38,14 +40,14 @@ def build(name):
     def oracle(case, arrays):
         is_f64 = arrays[0].dtype == np.float64
         a = arrays[0] if is_f64 else arrays[0].astype("float32")
-        out_dt = "float64" if is_f64 else "float16"
+        out_dt = arrays[0].dtype
         if name == "relu":
             return np.maximum(a, 0).astype(out_dt)
         if name == "gelu":
             import torch
             from ..references.pytorch_cpu import gelu
 
-            return gelu(torch.from_numpy(arrays[0])).numpy()
+            return gelu(torch.from_numpy(a)).numpy().astype(out_dt)
         if name == "softmax":
             exp = np.exp(a - a.max(-1, keepdims=True))
             return (exp / exp.sum(-1, keepdims=True)).astype(out_dt)

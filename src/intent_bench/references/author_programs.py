@@ -117,7 +117,10 @@ def prepare(name, implementation, arguments, environment):
                 raise GAP_LINALG_NO_DEVICE_KERNEL.as_error()
         info = torch.empty(x.shape[:-2], dtype=torch.int32, device=x.device)
         def run():
-            torch.linalg.cholesky_ex(x, check_errors=False, out=(x, info))
+            if implementation == "oracle" and x.dtype in (torch.float16, torch.bfloat16):
+                x.copy_(torch.linalg.cholesky(x.float()))
+            else:
+                torch.linalg.cholesky_ex(x, check_errors=False, out=(x, info))
             return x
         library = "ATen/cuSOLVER linalg_cholesky_ex (InOut)"
         note = "Library info output is computed; host error checking is outside operator timing."

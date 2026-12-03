@@ -39,10 +39,17 @@ def library(compiler=None):
 
 
 def prepare(name, case, inputs, env):
+    from ..model import UnsupportedSignature
+
+    if inputs["a"].dtype != np.float32:
+        raise UnsupportedSignature(f"native Mojo {name} accepts float32; got {inputs['a'].dtype}")
     native,timer,build=library(env.options.get("mojo"))
     op=NAMES.index(name)
     p=case.parameters;m,n=p["rows"],p["columns"]
     a=inputs.get("a",np.zeros(1,dtype="float32"))
+    if name == "prefix_sum":
+        n = a.shape[-1]
+        m = a.size // n
     outputs=[np.empty_like(a),np.empty_like(a),np.empty_like(a)]
     if name=="transpose":outputs[0]=np.empty((n,m),dtype="float32")
     elif name=="embedding":outputs[0]=np.empty((len(inputs["indices"]),n),dtype="float32")

@@ -251,7 +251,7 @@ def prepare_pytorch_group7(name: str, impl: str, case, data, env):
             kf = k_in.float().permute(0, 2, 1, 3)
             vf = v_in.float().permute(0, 2, 1, 3)
             scores = torch.matmul(qf, kf.transpose(-1, -2)) * decay_mat[None, :, :, :]
-            out = torch.matmul(scores, vf).permute(0, 2, 1, 3).to(torch.bfloat16)
+            out = torch.matmul(scores, vf).permute(0, 2, 1, 3).to(v_in.dtype)
             k_dec = kf * tail_decay[None, :, :, None]
             final = torch.matmul(k_dec.transpose(-1, -2), vf)
             return out, final
@@ -584,7 +584,9 @@ def prepare_pytorch_group7(name: str, impl: str, case, data, env):
 
         def eager_ce(x, t, g):
             req = x.detach().requires_grad_(True)
-            loss = F.cross_entropy(req.float(), t, reduction="none")
+            loss = F.cross_entropy(
+                req.float().reshape(-1, req.shape[-1]), t.reshape(-1), reduction="none"
+            ).reshape(t.shape)
             (dx,) = torch.autograd.grad(loss, req, grad_outputs=g)
             return loss, dx
 
@@ -664,8 +666,8 @@ def prepare_pytorch_group7(name: str, impl: str, case, data, env):
             sf = sin_in.float()[None, None, :, :]
             q0, q1 = qn[..., :64], qn[..., 64:]
             k0, k1 = kn[..., :64], kn[..., 64:]
-            qo = torch.cat((q0 * cf - q1 * sf, q1 * cf + q0 * sf), dim=-1).to(torch.bfloat16)
-            ko = torch.cat((k0 * cf - k1 * sf, k1 * cf + k0 * sf), dim=-1).to(torch.bfloat16)
+            qo = torch.cat((q0 * cf - q1 * sf, q1 * cf + q0 * sf), dim=-1).to(q_in.dtype)
+            ko = torch.cat((k0 * cf - k1 * sf, k1 * cf + k0 * sf), dim=-1).to(k_in.dtype)
             return qo, ko
 
         fn = compile_with_inductor(eager_qk) if is_inductor else eager_qk

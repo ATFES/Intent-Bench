@@ -114,7 +114,7 @@ def transfer_tensors(args, device):
         )
     import torch
 
-    moved = transfer_to_device(args, device)
+    moved = transfer_to_device(to_torch_data(args), device)
     return tuple(
         x.contiguous() if isinstance(x, torch.Tensor) else x for x in moved
     )
@@ -184,12 +184,21 @@ def build_domain_workload(
         return bind_v2(symbol, backend, v2_data, env, device)
 
     impls = provider_implementations(all_tags, oracle=oracle_bound)
+    def inputs(case, seed):
+        from ._variant_inputs import cast_primary
+        from .semantics import SEMANTICS
+
+        data = inputs_fn(name, case, seed)
+        if "dtype" in case.parameters:
+            return cast_primary(data, SEMANTICS[wname].dtype, case.parameters["dtype"])
+        return data
+
     for impl in _select_v2_exits(cfg, v2_implementation_names()):
         impls[impl] = Implementation(impl, partial(prepare_v2, impl))
     return Workload(
         wname,
         cfg["cases"](),
-        partial(inputs_fn, name),
+        inputs,
         impls,
         oracle=oracle_bound,
         tolerance=tolerance_fn,

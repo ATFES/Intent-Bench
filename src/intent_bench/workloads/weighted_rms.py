@@ -4,22 +4,26 @@ import numpy as np
 
 from ..model import Case, Workload
 from ..providers import provider_implementations
+from ._variant_inputs import cast_primary, row_shape
 
 
 def inputs(case, seed):
     p = case.parameters
     rng = np.random.default_rng(seed)
-    return (
-        rng.standard_normal((p["rows"], p["columns"]), dtype=np.float32),
+    arguments = (
+        rng.standard_normal(row_shape(p), dtype=np.float32),
         rng.standard_normal(p["columns"], dtype=np.float32),
         1.0 / p["columns"],
         1e-6,
     )
+    return cast_primary(arguments, "float32", p.get("dtype", "float32"))
 
 
 def reference(case, data):
     x, w, inv, eps = data
-    return (x * np.reciprocal(np.sqrt((x * x).sum(-1, keepdims=True) * inv + eps))) * w
+    acc = x if x.dtype == np.float64 else x.astype(np.float32)
+    rms = np.reciprocal(np.sqrt((acc * acc).sum(-1, keepdims=True) * inv + eps))
+    return (acc * rms * w).astype(x.dtype)
 
 
 def register(suite):

@@ -147,70 +147,77 @@ def _normal(rng: np.random.Generator, shape: tuple[int, ...], dtype: str, scale:
     raise ValueError(f"Unsupported floating dtype {dtype!r}")
 
 
-def inputs(name: str, seed: int) -> dict:
+def inputs(name: str, seed: int, parameters=None) -> dict:
+    from .semantics import SEMANTICS
+
+    spec = SEMANTICS["program/" + name]
+    params = {**spec.defaults, **(parameters or {})}
+    batch = tuple(params["batch_shape"]) if "batch_shape" in params else (
+        (params[spec.batch_axis],) if spec.batch_axis else ()
+    )
     names = tuple(PROGRAM_DESCRIPTIONS)
     if name not in PROGRAM_DESCRIPTIONS:
         raise KeyError(f"Unknown program workload: {name!r}")
     rng = np.random.default_rng([int(seed), names.index(name)])
 
     if name in ("relu", "softmax"):
-        args: tuple = (_normal(rng, (64, 1024), "f16"),)
+        args: tuple = (_normal(rng, (*batch, params["cols"]), "f16"),)
     elif name == "transpose":
-        args = (_normal(rng, (127, 257), "f16"),)
+        args = (_normal(rng, (params["rows"], params["cols"]), "f16"),)
     elif name == "embedding":
-        table = _normal(rng, (1024, 128), "bf16")
-        ids = _wrap(rng.integers(0, 1024, size=(4096,), dtype=np.int64), "i64")
+        table = _normal(rng, (params["vocab"], params["dim"]), "bf16")
+        ids = _wrap(rng.integers(0, params["vocab"], size=(params["tokens"],), dtype=np.int64), "i64")
         args = (table, ids)
     elif name == "layer_norm":
         args = (
-            _normal(rng, (64, 1024), "f32"),
-            _normal(rng, (1024,), "f32"),
-            _normal(rng, (1024,), "f32"),
-            1.0 / 1024.0,
+            _normal(rng, (*batch, params["cols"]), "f32"),
+            _normal(rng, (params["cols"],), "f32"),
+            _normal(rng, (params["cols"],), "f32"),
+            1.0 / params["cols"],
             1e-5,
         )
     elif name == "gemm":
-        args = (_normal(rng, (128, 256), "f16"), _normal(rng, (256, 192), "f16"))
+        args = (_normal(rng, (*batch, params["m"], params["k"]), "f16"), _normal(rng, (*batch, params["k"], params["n"]), "f16"))
     elif name == "batched_gemm":
-        args = (_normal(rng, (4, 128, 256), "bf16"), _normal(rng, (4, 256, 192), "bf16"))
+        args = (_normal(rng, (*batch, params["m"], params["k"]), "bf16"), _normal(rng, (*batch, params["k"], params["n"]), "bf16"))
     elif name == "histogram":
-        samples = rng.integers(-16, 272, size=(65536,), dtype=np.int32).astype(np.float32)
+        samples = rng.integers(-16, 272, size=(params["samples"],), dtype=np.int32).astype(np.float32)
         args = (_wrap(samples, "f32"),)
     elif name == "swiglu":
-        args = (_normal(rng, (64, 1024), "bf16"), _normal(rng, (64, 1024), "bf16"))
+        args = (_normal(rng, (*batch, params["cols"]), "bf16"), _normal(rng, (*batch, params["cols"]), "bf16"))
     elif name == "rope":
-        pos = np.arange(128, dtype=np.float32)[:, None]
-        dim = np.arange(128, dtype=np.float32)[None, :]
-        angles = pos * (10000.0 ** (-((dim % 64) * 2.0) / 128.0))
+        pos = np.arange(params["seq"], dtype=np.float32)[:, None]
+        dim = np.arange(params["dim"], dtype=np.float32)[None, :]
+        angles = pos * (10000.0 ** (-((dim % (params["dim"] // 2)) * 2.0) / params["dim"]))
         cos = np.cos(angles).astype(np.float16)[None, :, :]
         sin = np.sin(angles).astype(np.float16)[None, :, :]
         args = (
-            _normal(rng, (2, 32, 128, 128), "f16"),
-            _normal(rng, (2, 8, 128, 128), "f16"),
+            _normal(rng, (params["groups"], 32, params["seq"], params["dim"]), "f16"),
+            _normal(rng, (params["groups"], 8, params["seq"], params["dim"]), "f16"),
             _wrap(cos, "f16"),
             _wrap(sin, "f16"),
         )
     elif name == "jagged_mean":
-        lengths = (np.arange(512, dtype=np.int32) % 128) + 1
+        lengths = (np.arange(params["segments"], dtype=np.int32) % 128) + 1
         offsets = np.concatenate(([np.int32(0)], np.cumsum(lengths, dtype=np.int32)))
-        args = (_normal(rng, (int(offsets[-1]), 128), "f32"), _wrap(offsets, "i32"))
+        args = (_normal(rng, (int(offsets[-1]), params["dim"]), "f32"), _wrap(offsets, "i32"))
     elif name == "cumsum":
-        args = (_normal(rng, (64, 1024), "f32"),)
+        args = (_normal(rng, (params["rows"], params["cols"]), "f32"),)
     elif name == "batch_norm":
         args = (
-            _normal(rng, (4, 16, 128), "f16"),
-            _wrap(np.ones((16,), dtype=np.float32), "f32"),
-            _wrap(np.zeros((16,), dtype=np.float32), "f32"),
-            _wrap(np.zeros((16,), dtype=np.float32), "f32"),
-            _wrap(np.ones((16,), dtype=np.float32), "f32"),
+            _normal(rng, (params["groups"], params["channels"], params["length"]), "f16"),
+            _wrap(np.ones((params["channels"],), dtype=np.float32), "f32"),
+            _wrap(np.zeros((params["channels"],), dtype=np.float32), "f32"),
+            _wrap(np.zeros((params["channels"],), dtype=np.float32), "f32"),
+            _wrap(np.ones((params["channels"],), dtype=np.float32), "f32"),
             1e-5,
             0.1,
         )
     elif name == "group_norm_backward":
-        x_f16 = (rng.standard_normal((32, 256, 1024), dtype=np.float32) * 0.5).astype(np.float16)
-        dy_f16 = (rng.standard_normal((32, 256, 1024), dtype=np.float32) * 0.05).astype(np.float16)
+        x_f16 = (rng.standard_normal((params["groups"], 256, params["length"]), dtype=np.float32) * 0.5).astype(np.float16)
+        dy_f16 = (rng.standard_normal((params["groups"], 256, params["length"]), dtype=np.float32) * 0.05).astype(np.float16)
         gain_f16 = rng.standard_normal((256,), dtype=np.float32).astype(np.float16)
-        grouped = x_f16.astype(np.float32).reshape(32, 32, 8 * 1024)
+        grouped = x_f16.astype(np.float32).reshape(params["groups"], 32, 8 * params["length"])
         mean_f16 = grouped.mean(axis=-1).astype(np.float16)
         inv_f16 = (1.0 / np.sqrt(grouped.var(axis=-1) + 1e-5)).astype(np.float16)
         args = (
@@ -219,15 +226,15 @@ def inputs(name: str, seed: int) -> dict:
             _wrap(gain_f16, "f16"),
             _wrap(mean_f16, "f16"),
             _wrap(inv_f16, "f16"),
-            1.0 / float(8 * 1024),
+            1.0 / float(8 * params["length"]),
         )
     elif name == "adamw":
         beta1, beta2 = 0.9, 0.999
         args = (
-            _normal(rng, (65536,), "f32"),
-            _normal(rng, (65536,), "f32"),
-            _wrap(np.zeros((65536,), dtype=np.float32), "f32"),
-            _wrap(np.zeros((65536,), dtype=np.float32), "f32"),
+            _normal(rng, (params["size"],), "f32"),
+            _normal(rng, (params["size"],), "f32"),
+            _wrap(np.zeros((params["size"],), dtype=np.float32), "f32"),
+            _wrap(np.zeros((params["size"],), dtype=np.float32), "f32"),
             0.001,
             beta1,
             beta2,
@@ -237,61 +244,63 @@ def inputs(name: str, seed: int) -> dict:
             0.01,
         )
     elif name == "cholesky":
-        f = rng.standard_normal((16, 16, 16), dtype=np.float32)
-        spd = np.matmul(f, np.swapaxes(f, -1, -2)) + np.float32(16.0) * np.eye(16, dtype=np.float32)
+        f = rng.standard_normal((params["groups"], params["order"], params["order"]), dtype=np.float32)
+        spd = np.matmul(f, np.swapaxes(f, -1, -2)) + np.float32(params["order"]) * np.eye(params["order"], dtype=np.float32)
         args = (_wrap(spd, "f32"),)
     elif name == "dropout":
         p = 0.1
-        args = (_normal(rng, (64, 1024), "f16"), 12345, p, 1.0 / (1.0 - p))
+        args = (_normal(rng, (params["rows"], params["cols"]), "f16"), 12345, p, 1.0 / (1.0 - p))
     elif name == "attention":
         args = (
-            _normal(rng, (2, 8, 256, 64), "bf16"),
-            _normal(rng, (2, 2, 256, 64), "bf16"),
-            _normal(rng, (2, 2, 256, 64), "bf16"),
-            0.125,
+            _normal(rng, (params["groups"], 8, params["seq"], params["dim"]), "bf16"),
+            _normal(rng, (params["groups"], 2, params["seq"], params["dim"]), "bf16"),
+            _normal(rng, (params["groups"], 2, params["seq"], params["dim"]), "bf16"),
+            params["dim"] ** -0.5,
         )
     elif name == "paged_decode":
-        pages = np.array([0, 32, 64], dtype=np.int32)
-        table = rng.permutation(np.arange(64, dtype=np.int32)).astype(np.int32)
-        lengths = np.array([512, 512], dtype=np.int32)
-        cuts = np.arange(0, 65, 4, dtype=np.int32)
+        pages = np.arange(3, dtype=np.int32) * params["pages"]
+        table = rng.permutation(np.arange(2 * params["pages"], dtype=np.int32)).astype(np.int32)
+        lengths = np.full(2, params["pages"] * 16, dtype=np.int32)
+        cuts = np.asarray([b * params["pages"] + s * params["pages"] // 8
+                           for b in range(2) for s in range(8)] + [2 * params["pages"]], dtype=np.int32)
         args = (
-            _normal(rng, (2, 8, 64), "f16"),
-            _normal(rng, (64, 16, 2, 64), "f16"),
-            _normal(rng, (64, 16, 2, 64), "f16"),
+            _normal(rng, (2, 8, params["dim"]), "f16"),
+            _normal(rng, (2 * params["pages"], 16, 2, params["dim"]), "f16"),
+            _normal(rng, (2 * params["pages"], 16, 2, params["dim"]), "f16"),
             _wrap(pages, "i32"),
             _wrap(table, "i32"),
             _wrap(lengths, "i32"),
             _wrap(cuts, "i32"),
-            0.125,
+            params["dim"] ** -0.5,
         )
     elif name == "mamba_chunk_state":
-        dt = rng.uniform(1e-3, 0.05, size=(2, 8, 4, 64)).astype(np.float32)
-        neg_step = -rng.uniform(1e-4, 0.006, size=(2, 8, 4, 64)).astype(np.float32)
+        dt = rng.uniform(1e-3, 0.05, size=(params["groups"], 8, params["chunks"], 64)).astype(np.float32)
+        neg_step = -rng.uniform(1e-4, 0.006, size=(params["groups"], 8, params["chunks"], 64)).astype(np.float32)
         decay = np.cumsum(neg_step, axis=-1, dtype=np.float32)
         args = (
-            _normal(rng, (2, 256, 2, 32), "bf16"),
-            _normal(rng, (2, 256, 8, 64), "bf16"),
+            _normal(rng, (params["groups"], params["chunks"] * 64, 2, 32), "bf16"),
+            _normal(rng, (params["groups"], params["chunks"] * 64, 8, 64), "bf16"),
             _wrap(dt, "f32"),
             _wrap(decay, "f32"),
         )
     elif name == "gated_delta":
-        gate = -rng.uniform(1e-4, 0.01, size=(2, 128, 4)).astype(np.float32)
-        beta = rng.uniform(0.01, 0.99, size=(2, 128, 4)).astype(np.float32)
+        gate = -rng.uniform(1e-4, 0.01, size=(params["groups"], params["seq"], 4)).astype(np.float32)
+        beta = rng.uniform(0.01, 0.99, size=(params["groups"], params["seq"], 4)).astype(np.float32)
         args = (
-            _normal(rng, (2, 128, 2, 32), "bf16", scale=0.05),
-            _normal(rng, (2, 128, 2, 32), "bf16", scale=0.05),
-            _normal(rng, (2, 128, 4, 32), "bf16"),
-            _wrap(_f32_to_bf16_bytes(gate), "bf16", shape=(2, 128, 4)),
-            _wrap(_f32_to_bf16_bytes(beta), "bf16", shape=(2, 128, 4)),
+            _normal(rng, (params["groups"], params["seq"], 2, 32), "bf16", scale=0.05),
+            _normal(rng, (params["groups"], params["seq"], 2, 32), "bf16", scale=0.05),
+            _normal(rng, (params["groups"], params["seq"], 4, 32), "bf16"),
+            _wrap(_f32_to_bf16_bytes(gate), "bf16", shape=(params["groups"], params["seq"], 4)),
+            _wrap(_f32_to_bf16_bytes(beta), "bf16", shape=(params["groups"], params["seq"], 4)),
             float(32**-0.5),
         )
     elif name == "csr_spmv":
-        rows, deg = 32768, 32
+        rows = params["rows"]
+        deg = min(32, rows)
+        bucket_width = rows // deg
         offsets = np.arange(0, rows * deg + 1, deg, dtype=np.int32)
-        # 32 strictly increasing column indices in [0, 32768) per row (stride=1024 buckets)
-        buckets = np.arange(deg, dtype=np.int32)[None, :] * 1024
-        jitter = rng.integers(0, 1024, size=(rows, deg), dtype=np.int32)
+        buckets = np.arange(deg, dtype=np.int32)[None, :] * bucket_width
+        jitter = rng.integers(0, bucket_width, size=(rows, deg), dtype=np.int32)
         columns = (buckets + jitter).reshape(-1).astype(np.int32)
         args = (
             _wrap(offsets, "i32"),
@@ -302,55 +311,58 @@ def inputs(name: str, seed: int) -> dict:
     elif name == "ragged_gemm":
         offsets = np.array([0, 17, 48, 96, 128], dtype=np.int32)
         args = (
-            _normal(rng, (128, 256), "f16"),
+            _normal(rng, (128, params["k"]), "f16"),
             _wrap(offsets, "i32"),
-            _normal(rng, (4, 256, 192), "f16"),
+            _normal(rng, (4, params["k"], params["n"]), "f16"),
         )
     elif name == "int8_gemm":
-        a = rng.integers(-16, 16, size=(128, 256), dtype=np.int8)
-        b = rng.integers(-16, 16, size=(256, 192), dtype=np.int8)
-        bias = np.arange(192, dtype=np.int32)
+        a = rng.integers(-16, 16, size=(params["m"], params["k"]), dtype=np.int8)
+        b = rng.integers(-16, 16, size=(params["k"], params["n"]), dtype=np.int8)
+        bias = np.arange(params["n"], dtype=np.int32)
         args = (_wrap(a, "i8"), _wrap(b, "i8"), _wrap(bias, "i32"))
     elif name == "causal_convolution":
         args = (
-            _normal(rng, (2, 16, 256), "f16"),
-            _normal(rng, (16, 4), "f16"),
-            _normal(rng, (16,), "f16"),
+            _normal(rng, (params["groups"], params["channels"], params["length"]), "f16"),
+            _normal(rng, (params["channels"], 4), "f16"),
+            _normal(rng, (params["channels"],), "f16"),
         )
     elif name == "moe_alignment":
-        first = rng.integers(0, MOE_EXPERTS, size=(4096,), dtype=np.int32)
-        delta = rng.integers(1, MOE_EXPERTS, size=(4096,), dtype=np.int32)
+        first = rng.integers(0, MOE_EXPERTS, size=(params["tokens"],), dtype=np.int32)
+        delta = rng.integers(1, MOE_EXPERTS, size=(params["tokens"],), dtype=np.int32)
         second = (first + delta) % MOE_EXPERTS
         ids = np.stack((first, second), axis=1)
         args = (_wrap(ids, "i32"),)
     elif name == "nonzero":
-        vals = rng.standard_normal((64, 4096), dtype=np.float32)
-        vals[rng.random((64, 4096)) < (1.0 / 3.0)] = 0.0
+        vals = rng.standard_normal((params["rows"], params["cols"]), dtype=np.float32)
+        vals[rng.random((params["rows"], params["cols"])) < (1.0 / 3.0)] = 0.0
         args = (_wrap(vals, "f32"),)
     elif name == "causal_linear_attention":
         args = (
-            _normal(rng, (2, 256, 32), "f32", scale=0.1),
-            _normal(rng, (2, 256, 32), "f32", scale=0.1),
-            _normal(rng, (2, 256, 64), "f32"),
+            _normal(rng, (params["groups"], params["seq"], 32), "f32", scale=0.1),
+            _normal(rng, (params["groups"], params["seq"], 32), "f32", scale=0.1),
+            _normal(rng, (params["groups"], params["seq"], 64), "f32"),
         )
     elif name == "fp8_gemm":
-        sa = np.full((128, 8), 127, dtype=np.uint8)
-        sb = np.full((8, 128), 127, dtype=np.uint8)
+        sa = np.full((params["m"], params["blocks"]), 127, dtype=np.uint8)
+        sb = np.full((params["blocks"], params["n"]), 127, dtype=np.uint8)
         args = (
-            _normal(rng, (128, 8, 32), "f8e4m3fn"),
+            _normal(rng, (params["m"], params["blocks"], 32), "f8e4m3fn"),
             _wrap(sa, "u8"),
-            _normal(rng, (8, 32, 128), "f8e4m3fn"),
+            _normal(rng, (params["blocks"], 32, params["n"]), "f8e4m3fn"),
             _wrap(sb, "u8"),
         )
     elif name == "q4_projection":
-        records = np.zeros((128, 4, 144), dtype=np.uint8)
+        records = np.zeros((params["rows"], params["blocks"], 144), dtype=np.uint8)
         records[..., :2] = np.array([0.25], dtype="<f2").view(np.uint8)
         records[..., 2:4] = np.array([0.125], dtype="<f2").view(np.uint8)
-        records[..., 4:] = rng.integers(0, 256, size=(128, 4, 140), dtype=np.uint8)
-        args = (_wrap(records, "u8"), _normal(rng, (4, 256), "f32"))
+        records[..., 4:] = rng.integers(0, 256, size=(params["rows"], params["blocks"], 140), dtype=np.uint8)
+        args = (_wrap(records, "u8"), _normal(rng, (params["blocks"], 256), "f32"))
     else:
         raise KeyError(name)
 
+    if "dtype" in params:
+        from ._variant_inputs import cast_primary
+        args = cast_primary(args, spec.dtype, params["dtype"])
     return {"seed": int(seed), "arguments": args}
 
 

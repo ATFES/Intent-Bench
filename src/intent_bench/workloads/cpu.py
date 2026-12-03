@@ -8,13 +8,15 @@ from ..implementations.mojo import NAMES
 from ..implementations.v2_program import bind
 from ..model import Case, Implementation, Workload
 from ..providers import provider_implementations
+from ._variant_inputs import cast_primary, row_shape
 
 
 def inputs(name, case, seed):
     rng = np.random.default_rng(seed)
     m, n = case.parameters["rows"], case.parameters["columns"]
-    data = {key: rng.normal(size=(m, n)).astype("float32") for key in ("a", "b", "c")}
-    data["d"] = np.abs(rng.normal(size=(m, n))).astype("float32")
+    shape = row_shape(case.parameters)
+    data = {key: rng.normal(size=shape).astype("float32") for key in ("a", "b", "c")}
+    data["d"] = np.abs(rng.normal(size=shape)).astype("float32")
     if name == "embedding":
         data["indices"] = rng.integers(0, m, size=m // 2 + 1, dtype="int64")
     if name == "histogram":
@@ -27,7 +29,7 @@ def inputs(name, case, seed):
         data["b"] = rng.normal(size=n).astype("float32")
         data["indices"] = rng.integers(0, n, size=m * 4, dtype="int64")
         data["offsets"] = np.arange(m + 1, dtype="int64") * 4
-    return data
+    return cast_primary(data, "float32", case.parameters.get("dtype", "float32"))
 
 
 def reference(name, case, x):

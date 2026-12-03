@@ -58,7 +58,12 @@ def q4_projection_reference(weights, activation, *, fp64=False):
 
 def prepare_weft_source(kernel: str, args, env):
     from ..implementations.triton_weft_source import prepare
+    from ..model import UnsupportedSignature
 
+    if kernel.endswith("_f32") and any(
+        str(v.dtype).removeprefix("torch.") != "float32" for v in args[:3]
+    ):
+        raise UnsupportedSignature(f"the authored Weft {kernel} requires float32 query, key and value")
     args = tuple(x.detach().cpu().numpy() if hasattr(x, "detach") else np.asarray(x) for x in args)
     projection = kernel.startswith("q4_k")
     matrix = kernel.startswith("i8_")

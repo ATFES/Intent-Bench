@@ -77,8 +77,9 @@ def bucketed_norm_backward(x, dy, gain, mean, inv, inverse_width):
         center = weighted.sum(-1, keepdim=True) * inverse_width
         projection = (norm * weighted).sum(-1, keepdim=True) * inverse_width
         dx[rows] = ((weighted - center - norm * projection) * inv[rows, None]).to(x.dtype)
-        dw = (dw.float() + (grad * norm).to(x.dtype).float()).to(x.dtype)
-        db = (db.float() + grad).to(x.dtype)
+        active = grad.shape[0]
+        dw[:active] = dw[:active].float() + (grad * norm).to(x.dtype).float()
+        db[:active] = db[:active].float() + grad
     return dx, dw.float().sum(0), db.float().sum(0)
 
 
@@ -112,11 +113,11 @@ def cross_entropy(logits, targets, grad):
     peak = x.amax(-1, keepdim=True)
     weights = (x - peak).exp()
     mass = weights.sum(-1, keepdim=True)
-    index = targets.long().view(-1, 1)
-    loss = peak + mass.log() - x.gather(1, index)
+    index = targets.long().unsqueeze(-1)
+    loss = peak + mass.log() - x.gather(-1, index)
     probabilities = weights * mass.reciprocal()
-    probabilities.scatter_add_(1, index, -torch.ones_like(loss))
-    return loss.squeeze(-1), (probabilities * grad[:, None]).to(logits.dtype)
+    probabilities.scatter_add_(-1, index, -torch.ones_like(loss))
+    return loss.squeeze(-1), (probabilities * grad.unsqueeze(-1)).to(logits.dtype)
 
 
 def grouped_split_decode(q, keys, values, scale):

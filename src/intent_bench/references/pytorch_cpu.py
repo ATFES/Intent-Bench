@@ -1261,8 +1261,12 @@ def causal_linear_attention_f32(q, k, v):
 def linear_attention_forward(q, k, v, scale):
     batch, sequence, heads, dimension = q.shape
     chunk = 64
+    padding = -sequence % chunk
     def chunks(tensor):
-        return tensor.float().reshape(batch, sequence // chunk, chunk, heads, tensor.shape[-1]).permute(0, 3, 1, 2, 4)
+        tensor = tensor.float()
+        if padding:
+            tensor = torch.nn.functional.pad(tensor, (0, 0, 0, 0, 0, padding))
+        return tensor.reshape(batch, -1, chunk, heads, tensor.shape[-1]).permute(0, 3, 1, 2, 4)
 
     query, key, value = chunks(q) * scale, chunks(k), chunks(v)
     prefix = (key.transpose(-1, -2) @ value).cumsum(2)
@@ -1271,7 +1275,7 @@ def linear_attention_forward(q, k, v, scale):
     future = torch.ones((chunk, chunk), dtype=torch.bool, device=q.device).triu(1)
     intra = (query @ key.transpose(-1, -2)).masked_fill(future, 0.0) @ value
     output = query @ previous + intra
-    return output.permute(0, 2, 3, 1, 4).reshape(batch, sequence, heads, value.shape[-1]), final
+    return output.permute(0, 2, 3, 1, 4).reshape(batch, sequence + padding, heads, value.shape[-1])[:, :sequence], final
 
 
 def gated_delta_chunk_f32(query, key, value, gate, beta, scale):
@@ -1282,13 +1286,21 @@ def gated_delta_chunk_f32(query, key, value, gate, beta, scale):
         query = query.repeat_interleave(group, dim=2)
         key = key.repeat_interleave(group, dim=2)
     chunk = 64
-    chunks = sequence // chunk
+    padding = -sequence % chunk
+    chunks = (sequence + padding) // chunk
     dev = query.device
 
     def partition(tensor):
-        return tensor.float().reshape(batch, chunks, chunk, heads, tensor.shape[-1]).permute(0, 3, 1, 2, 4)
+        tensor = tensor.float()
+        if padding:
+            tensor = torch.nn.functional.pad(tensor, (0, 0, 0, 0, 0, padding))
+        return tensor.reshape(batch, chunks, chunk, heads, tensor.shape[-1]).permute(0, 3, 1, 2, 4)
 
     q, k, v = partition(query) * scale, partition(key), partition(value)
+    if padding:
+        # beta=0 and log-decay=0 leave the recurrent state unchanged.
+        beta = torch.nn.functional.pad(beta, (0, 0, 0, padding))
+        gate = torch.nn.functional.pad(gate, (0, 0, 0, padding))
     weights = beta.float().transpose(1, 2).reshape(batch, heads, chunks, chunk)
     cumulative = gate.float().transpose(1, 2).reshape(batch, heads, chunks, chunk).cumsum(-1)
     causal = torch.ones((chunk, chunk), dtype=torch.bool, device=dev).tril()
@@ -1323,7 +1335,7 @@ def gated_delta_chunk_f32(query, key, value, gate, beta, scale):
         weighted_key = key_chunk * (gates[..., -1:] - gates).exp()[..., None]
         state = state * gates[..., -1].exp()[..., None, None] + weighted_key.transpose(-1, -2) @ adjusted
     output = torch.stack(outputs, dim=2)
-    return output.permute(0, 2, 3, 1, 4).reshape(batch, sequence, heads, value.shape[-1]), state
+    return output.permute(0, 2, 3, 1, 4).reshape(batch, sequence + padding, heads, value.shape[-1])[:, :sequence], state
 
 
 def mamba_chunk_state_bf16_fwd(state_basis, x, dt, cumulative_decay):
