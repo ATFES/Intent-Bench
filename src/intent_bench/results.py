@@ -54,10 +54,20 @@ def variant_comparisons(rows):
                 and not reference.startswith("reference:")):
             relative = ((ref_variant["median_ms"] / ref_base["median_ms"]) /
                         (r["median_ms"] / base["median_ms"]))
+        floor = None
+        floor_kind = None
+        reference_ms = ref_variant.get("median_ms") if checked(ref_variant) else None
+        if relative is not None:
+            limits = [(ref_variant["metadata"].get(key), kind) for key, kind in (
+                ("reference_call_overhead_us", "empty_batch"), ("timer_floor_us", "timer_resolution"))]
+            floor, floor_kind = max(((us, kind) for us, kind in limits if us and us > 0),
+                                    default=(None, None))
         comparisons.append(dict(workload=workload, primary=primary, variant=variant,
                                 implementation=impl, reference=reference, status=r["status"],
                                 primary_speedup=primary_speed, variant_speedup=speed,
-                                relative_scaling=relative))
+                                relative_scaling=relative, reference_ms=reference_ms,
+                                reference_floor_us=floor, floor_source=floor_kind,
+                                overhead_dominated=bool(floor and reference_ms * 1000 <= floor)))
     return comparisons
 
 
@@ -179,12 +189,13 @@ def table(results):
             if isinstance(scaling, dict) and scaling.get("flagged"):
                 lines.append("  size_scaling: " + scaling.get("note", ""))
     comparisons = variant_comparisons(materialized)
-    if comparisons:
-        lines.append("workload / primary | variant | implementation | status | reference | primary speedup | variant speedup | relative scaling")
-        for v in comparisons:
+    for title, group in _variant_groups(comparisons):
+        lines += [title, "workload / primary | variant | implementation | status | reference | primary speedup | variant speedup | relative scaling | reference ms | floor us"]
+        for v in group:
             lines.append(" | ".join([f"{v['workload']} / {v['primary']}", v["variant"], v["implementation"],
                                      v["status"], v["reference"] or "—", _number(v["primary_speedup"]),
-                                     _number(v["variant_speedup"]), _number(v["relative_scaling"])]))
+                                     _number(v["variant_speedup"]), _number(v["relative_scaling"]),
+                                     _number(v["reference_ms"]), _number(v["reference_floor_us"])]))
     return "\n".join(lines)
 
 
@@ -233,6 +244,13 @@ def compare(before, after):
     return sorted(changes, key=lambda r: (r["speedup"] is None, r["speedup"] or 0))
 
 
+def _variant_groups(comparisons):
+    for limited, title in ((False, "Shape variants"), (True, "Reference overhead or timer resolution")):
+        group = [v for v in comparisons if v["overhead_dominated"] == limited]
+        if group:
+            yield title, group
+
+
 def write_html(results, path, *, source=None):
     esc = lambda value: html.escape(str(value))
     sections = []
@@ -262,14 +280,14 @@ def write_html(results, path, *, source=None):
                         "</tr></thead><tbody>" + "".join(body) + "</tbody></table></section>")
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     comparisons = variant_comparisons([record(r) for r in results])
-    if comparisons:
-        sections.insert(0, "<section><h2>Shape variants</h2><p>Relative scaling = change in reference latency / "
+    for index, (title, group) in enumerate(_variant_groups(comparisons)):
+        sections.insert(index, "<section><h2>" + esc(title) + "</h2><p>Relative scaling = change in reference latency / "
                         "change in implementation latency. Below 0.5 means relative performance more than halved. "
                         "Absolute speedups require matched timing methods.</p><table><thead><tr>"
                         + "".join("<th>" + esc(k) + "</th>" for k in comparisons[0])
                         + "</tr></thead><tbody>" + "".join("<tr>" + "".join(
                             "<td>" + esc(_number(v) if v is None or isinstance(v, float) else v) + "</td>"
-                            for v in row.values()) + "</tr>" for row in comparisons) + "</tbody></table></section>")
+                            for v in row.values()) + "</tr>" for row in group) + "</tbody></table></section>")
     source_link = ""
     if source is not None:
         from urllib.parse import quote

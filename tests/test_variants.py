@@ -51,8 +51,16 @@ def test_variant_scaling_needs_a_checked_pair_on_the_same_machine():
     ref, ref_var = row("torch", "main", 3), row("torch", "odd", 3)
     rows = [primary, variant, ref, ref_var]
     assert variant_comparisons(rows)[0]["relative_scaling"] == pytest.approx(1 / 3)
+    assert not variant_comparisons(rows)[0]["overhead_dominated"]
+    ref_var["metadata"]["reference_call_overhead_us"] = 3000
+    result = variant_comparisons(rows)[0]
+    assert result["overhead_dominated"] and result["floor_source"] == "empty_batch"
+    ref_var["metadata"].pop("reference_call_overhead_us")
+    ref_var["metadata"]["timer_floor_us"] = 3001
+    assert variant_comparisons(rows)[0]["floor_source"] == "timer_resolution"
     ref_var["metadata"]["machine"] = "another"
     assert variant_comparisons(rows)[0]["relative_scaling"] is None
+    assert not variant_comparisons(rows)[0]["overhead_dominated"]
     variant["status"] = "unsupported"
     assert variant_comparisons(rows)[0]["status"] == "unsupported"
 

@@ -17,6 +17,7 @@ from compilerinfra_bench import (
     evaluate_outputs,
     execute_timed_stages,
     find_device_adapter,
+    measure_call,
     fp64_execution,
     promote_fp64,
     reset_call,
@@ -220,6 +221,50 @@ def benchmark(
         )
 
 
+def _empty_batch_latency(workload, case, impl, env, settings, seed, method):
+    """Measure the same eager entry point on empty output, inside its device window."""
+    spec = workload.variant_semantics
+    if (not spec or not spec.batch_axis or impl.name not in ("torch", "aten:source")
+            or method != "cpu_monotonic" or settings.scope != "operator"):
+        return {}
+    parameters = {**spec.defaults, **case.parameters}
+    batch = parameters.get("batch_shape")
+    if batch is None:
+        parameters[spec.batch_axis] = 0
+    elif batch:
+        parameters["batch_shape"] = (0, *batch[1:])
+    else:
+        # With all batch axes removed, use an empty tensor of the same rank.
+        axis = next((k for k, role in spec.axes.items() if role != "batch"), None)
+        if axis is None:
+            return {}
+        parameters[axis] = 0
+    empty = replace(case, parameters=parameters)
+    probe = None
+    try:
+        inputs = workload.inputs(empty, seed)
+        if workload.prepare_inputs:
+            inputs = workload.prepare_inputs(empty, inputs, env)
+        probe = impl.prepare(empty, inputs, env)
+        if probe.timing != method or probe.native_measure is None:
+            return {}
+        if probe.compile:
+            probe.compile()
+        probe.launch()
+        output = probe.result()
+        if not hasattr(output, "shape") or 0 not in output.shape:
+            return {}
+        samples, _ = measure_call(probe, replace(settings, warmup=2, samples=7))
+        return {"reference_call_overhead_us": float(np.median(samples)) * 1000,
+                "reference_overhead_probe": parameters}
+    except (ValueError, TypeError, RuntimeError, IndexError, ZeroDivisionError) as error:
+        # A reference may require a nonempty batch. Its normal measurement stands.
+        return {"reference_overhead_unavailable": str(error)}
+    finally:
+        if probe is not None and probe.close:
+            probe.close()
+
+
 def _benchmark_impl(
     workload: Workload,
     implementations: Sequence[str | Implementation] | None = None,
@@ -353,6 +398,9 @@ def _benchmark_impl(
                         row.metadata.update(call.metadata)
                         row.samples_ms = [float(x) for x in samples]
                         row.median_ms = float(np.median(samples))
+                        if impl.name == baseline and case.variant and case.variant != "primary":
+                            row.metadata.update(_empty_batch_latency(
+                                workload, case, impl, env, settings, seed, method_name))
                         row.iqr_ms = float(np.percentile(samples, 75) - np.percentile(samples, 25))
                         if workload.work is not None:
                             work = workload.work(case)
