@@ -233,7 +233,10 @@ def build(name):
     if name == "q8_quantize":
         oracle = q8_reference
     elif name == "rms_norm":
-        oracle = lambda case, x: x[1] / np.sqrt((x[1] ** 2).mean(-1, keepdims=True) + 1e-5)
+        def oracle(case, x):
+            value = x[1]
+            acc = value.astype(np.float32)
+            return (acc / np.sqrt((acc ** 2).mean(-1, keepdims=True) + 1e-5)).astype(value.dtype)
     elif name == "gemm":
         def oracle(case, x):
             weights, activations = x
