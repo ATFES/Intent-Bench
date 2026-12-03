@@ -20,22 +20,34 @@ def _prepare_row_ggml(name: str, case, args, env):
 
 
 def _prepare_group7_ggml(name: str, case, data, env):
-    import torch
+    from importlib.util import find_spec
+    import numpy as np
     from ..exits import resolve_backend_device
     from ..implementations.native_libraries import ggml
 
     resolve_backend_device(env, "ggml", tags=("group7/" + name,))
+    try:
+        has_torch = find_spec("torch") is not None
+    except (ImportError, ValueError):
+        has_torch = False
     if name == "q6k_gemv":
         records, x = data
         g, blk = x.shape
+        records_np = records if isinstance(records, np.ndarray) else records.numpy()
+        x_np = x if isinstance(x, np.ndarray) else x.numpy()
         packed = ggml(
             "q6_projection_packed",
             case,
-            (records.numpy(), x.numpy().reshape(1, g * blk)),
+            (records_np, x_np.reshape(1, g * blk)),
             env,
         )
         orig_result = packed.result
-        packed.result = lambda: torch.from_numpy(orig_result()).reshape(-1)
+        if has_torch:
+            import torch
+
+            packed.result = lambda: torch.from_numpy(orig_result()).reshape(-1)
+        else:
+            packed.result = lambda: orig_result().reshape(-1)
         return attach_device_call(packed)
     if name == "layer_norm_welford":
         x, gain, offset, eps = data
@@ -44,9 +56,9 @@ def _prepare_group7_ggml(name: str, case, data, env):
                 "layer_norm",
                 None,
                 (
-                    x.numpy(),
-                    gain.numpy(),
-                    offset.numpy(),
+                    x if isinstance(x, np.ndarray) else x.numpy(),
+                    gain if isinstance(gain, np.ndarray) else gain.numpy(),
+                    offset if isinstance(offset, np.ndarray) else offset.numpy(),
                     1.0 / x.shape[-1],
                     float(eps),
                 ),
@@ -94,6 +106,12 @@ PROVIDER = ReferenceProvider(
             implementation="ggml",
             device_kinds=("cpu",),
             prepare=partial(_prepare_row_ggml, "softmax"),
+        ),
+        ProviderClaim(
+            tag="relu",
+            implementation="ggml",
+            device_kinds=("cpu",),
+            prepare=partial(_prepare_row_ggml, "relu"),
         ),
         ProviderClaim(
             tag="weighted_rms_norm",

@@ -16,6 +16,44 @@ from ._domain_common import (
     register_domain,
     wrap_array,
 )
+from .weft import check_execution
+
+
+def _resolve_causal_attention_f32(symbol: str, env):
+    try:
+        from ..intent_examples import load_intent_examples
+
+        examples = load_intent_examples(env)
+        found = getattr(examples, symbol, None)
+        if found is not None:
+            return found
+    except FileNotFoundError:
+        pass
+
+    import intentdsl as I
+
+    @I.kernel
+    def causal_attention_f32(
+        q: I.In[I.f32, ("B", "Q", "D")],
+        k: I.In[I.f32, ("B", "K", "D")],
+        v: I.In[I.f32, ("B", "K", "DV")],
+        y: I.Out[I.f32, ("B", "Q", "DV")],
+        scale: I.f32,
+    ):
+        for b in I.parallel(q.dim(0)):
+            scores = I.matmul(q[b, :, :], k[b, :, :], transpose_rhs=True, acc=I.f32) * scale
+            valid = (
+                I.indices(I.domain(0, q.dim(1)))[:, None]
+                >= I.indices(I.domain(0, k.dim(1)))[None, :]
+            )
+            masked = I.select(valid, scores, -I.inf)
+            peak = I.reduce(masked, axis=1, combine=I.max_num, init=-I.inf)
+            weights = I.select(valid, I.exp(scores - peak[:, None]), 0.0)
+            mass = I.sum(weights, axis=1)
+            numerator = I.matmul(weights, v[b, :, :], acc=I.f32)
+            y[b, :, :] = numerator / mass[:, None]
+
+    return causal_attention_f32
 
 
 def natural_lse(q, k, v, out, grad, log2_lse, scale):
@@ -92,6 +130,27 @@ SPECS = {
         default_baseline="triton",
         oracle="intent_bench.workloads.attention:_oracle",
         cases=lambda: [Case("B2-H16-S2048-D128-fp16-causal", {"profile": "original"})],
+    ),
+    "causal_attention_f32": domain_spec(
+        workload_id="corpus/weft/causal_attention_f32",
+        v2_symbol="causal_attention_f32",
+        v2_definition=_resolve_causal_attention_f32,
+        v2_exits=("intent-v2:weft",),
+        cpu_check=lambda env: check_execution(env, False),
+        torch_oracle=False,
+        family="streaming",
+        oracle="intent_bench.workloads.attention:_oracle",
+        cases=lambda: [Case("B8-S128-D32-f32-1core", dict(batch=8, seq=128, head_dim=32))],
+    ),
+    "causal_linear_attention_f32": domain_spec(
+        workload_id="corpus/weft/causal_linear_attention_f32",
+        v2_symbol="causal_linear_attention",
+        v2_exits=("intent-v2:weft",),
+        cpu_check=lambda env: check_execution(env, False),
+        torch_oracle=False,
+        family="streaming",
+        oracle="intent_bench.workloads.attention:_oracle",
+        cases=lambda: [Case("B8-S128-D32-f32-1core", dict(batch=8, seq=128, head_dim=32))],
     ),
 }
 
@@ -195,10 +254,24 @@ def _inputs(name, case, seed):
         logs_np = (peak + np.log2(denom)).squeeze(-1).astype(np.float32)
         out_np = np.matmul(unnorm / denom, vf).astype(np.float16)
         return (q, k, v, wrap_array(out_np), dy, wrap_array(logs_np), scale)
+    if name in ("causal_attention_f32", "causal_linear_attention_f32"):
+        b, s, d = p["batch"], p["seq"], p["head_dim"]
+        data = tuple(rng.normal(size=(b, s, d)).astype("float32") for _ in range(3))
+        return data if name == "causal_linear_attention_f32" else (*data, d**-0.5)
     raise KeyError(name)
 
 
 def _oracle(name, case, data):
+    if name in ("causal_attention_f32", "causal_linear_attention_f32"):
+        q, k, v = (t.detach().cpu().numpy() if hasattr(t, "detach") else np.asarray(t) for t in data[:3])
+        if name == "causal_linear_attention_f32":
+            states = np.einsum("bsd,bsv->bsdv", k, v).cumsum(1)
+            return np.einsum("bsd,bsdv->bsv", q, states), states[:, -1]
+        scores = (q @ k.swapaxes(-1, -2)) * data[3]
+        scores = np.where(np.triu(np.ones((q.shape[1], k.shape[1]), dtype=bool), 1), -np.inf, scores)
+        probabilities = np.exp(scores - scores.max(-1, keepdims=True))
+        return ((probabilities / probabilities.sum(-1, keepdims=True)) @ v).astype(q.dtype)
+
     import torch
 
     if name == "sliding_window_attention":

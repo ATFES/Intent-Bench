@@ -10,7 +10,11 @@ import numpy as np
 from compilerinfra_bench import transfer_to_device
 
 from ..exits import resolve_backend_device, v2_implementation_names
-from ..implementations.v2_program import bind as bind_v2, resolve_variant_symbol
+from ..implementations.v2_program import (
+    bind as bind_v2,
+    bind_definition,
+    resolve_variant_symbol,
+)
 from ..model import Implementation, Workload
 from ..providers import provider_implementations
 
@@ -22,7 +26,11 @@ def domain_spec(
     cases,
     workload_id: str | None = None,
     v2_symbol: str | None = None,
+    v2_definition=None,
     v2_args=None,
+    v2_exits: Sequence[str] | None = None,
+    cpu_check=None,
+    torch_oracle: bool = True,
     tags: Sequence[str] = (),
     default_baseline: str | None = None,
 ) -> dict:
@@ -33,7 +41,11 @@ def domain_spec(
         "cases": cases,
         "workload_id": workload_id,
         "v2_symbol": v2_symbol,
+        "v2_definition": v2_definition,
         "v2_args": v2_args,
+        "v2_exits": tuple(v2_exits) if v2_exits is not None else None,
+        "cpu_check": cpu_check,
+        "torch_oracle": torch_oracle,
         "tags": tuple(tags),
         "default_baseline": default_baseline,
         "source_file": frame.f_code.co_filename,
@@ -42,11 +54,11 @@ def domain_spec(
 
 
 def has_torch() -> bool:
-    try:
-        import torch
+    from importlib.util import find_spec
 
-        return torch is not None
-    except ImportError:
+    try:
+        return find_spec("torch") is not None
+    except (ImportError, ValueError):
         return False
 
 
@@ -70,7 +82,11 @@ def to_torch_data(data):
             return torch.from_numpy(c.view(np.uint16)).view(torch.bfloat16).clone()
         return torch.from_numpy(c)
 
-    return tuple(conv(v) for v in data)
+    if isinstance(data, tuple):
+        return tuple(conv(v) for v in data)
+    if isinstance(data, list):
+        return [conv(v) for v in data]
+    return conv(data)
 
 
 def bf16_tensor(rng, shape, scale=1.0, bias=0.0):
@@ -104,6 +120,14 @@ def transfer_tensors(args, device):
     )
 
 
+def _select_v2_exits(cfg: dict, all_v2_exits: list[str]) -> list[str]:
+    allowed = cfg.get("v2_exits")
+    if allowed is None:
+        return list(all_v2_exits)
+    allowed_set = set(allowed)
+    return [impl for impl in all_v2_exits if impl in allowed_set]
+
+
 def register_domain(suite, *, factory: str, specs: dict[str, dict]):
     """Declaratively register domain workloads into SuiteRegistry with caller source lines."""
     v2_exits = v2_implementation_names()
@@ -116,7 +140,7 @@ def register_domain(suite, *, factory: str, specs: dict[str, dict]):
             factory=factory,
             argument=name,
             tags=all_tags,
-            implementations=v2_exits,
+            implementations=_select_v2_exits(cfg, v2_exits),
             oracle=cfg["oracle"],
             default_baseline=cfg.get("default_baseline"),
             source_file=cfg["source_file"],
@@ -135,22 +159,32 @@ def build_domain_workload(
     cfg = specs[name]
     wname = cfg.get("workload_id") or name
     all_tags = (wname, *cfg.get("tags", ()))
+    is_torch_oracle = bool(cfg.get("torch_oracle", True))
 
     def oracle_bound(case, data):
-        return oracle_fn(name, case, to_torch_data(data) if has_torch() else data)
+        if is_torch_oracle:
+            data = to_torch_data(data)
+        return oracle_fn(name, case, data)
+
+    oracle_bound._torch_oracle = is_torch_oracle
 
     def prepare_v2(impl, case, data, env):
         device = resolve_backend_device(env, impl, tags=all_tags)
+        if device == "cpu" and (cpu_check := cfg.get("cpu_check")) is not None:
+            cpu_check(env)
         backend = impl.partition(":")[2]
         raw_symbol = cfg.get("v2_symbol") or name
         symbol = resolve_variant_symbol(wname, raw_symbol, case=case, env=env, device=device)
         v2_data = transfer_tensors(data, device)
         if v2_args_fn := cfg.get("v2_args"):
             v2_data = v2_args_fn(*v2_data)
+        if (v2_def_fn := cfg.get("v2_definition")) is not None:
+            defn = v2_def_fn(symbol, env)
+            return bind_definition(defn, backend, v2_data, env, device, author_program=symbol)
         return bind_v2(symbol, backend, v2_data, env, device)
 
     impls = provider_implementations(all_tags, oracle=oracle_bound)
-    for impl in v2_implementation_names():
+    for impl in _select_v2_exits(cfg, v2_implementation_names()):
         impls[impl] = Implementation(impl, partial(prepare_v2, impl))
     return Workload(
         wname,

@@ -185,6 +185,7 @@ def register(suite):
             argument=name,
             tags=(wname,),
             implementations=v2_impls,
+            default_baseline="ggml",
             oracle=(
                 "intent_bench.workloads.rvv:q8_reference"
                 if name == "q8_quantize"
@@ -282,5 +283,6 @@ def build(name):
         oracle=oracle,
         fp64_oracle=q4_projection_fp64_reference if name == "q4_projection" else None,
         family="rvv/" + name,
+        default_baseline="ggml",
         prepare_inputs=encode if name in {"q4_dot", "q4_projection"} else None,
     )

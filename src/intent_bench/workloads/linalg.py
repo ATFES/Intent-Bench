@@ -15,6 +15,7 @@ from ._domain_common import (
     register_domain,
     wrap_array,
 )
+from .weft import check_execution
 
 
 SPECS = {
@@ -54,6 +55,26 @@ SPECS = {
         default_baseline="triton",
         oracle="intent_bench.references.pytorch_cpu:routed_expert_projection_bf16",
         cases=lambda: [Case("T2048-E8-top2-4096x14336-bf16", dict(tokens=2048, hidden=4096, out=14336, experts=8, topk=2))],
+    ),
+    "i8_gemv_bias": domain_spec(
+        workload_id="corpus/weft/i8_gemv_bias",
+        v2_symbol="int8_gemm",
+        v2_exits=("intent-v2:weft",),
+        cpu_check=lambda env: check_execution(env, True),
+        torch_oracle=False,
+        family="contraction",
+        oracle="intent_bench.workloads.linalg:_oracle",
+        cases=lambda: [Case("M1-N4096-K4096-i8-i32-IME1-1core", dict(m=1, n=4096, k=4096))],
+    ),
+    "i8_gemm_bias": domain_spec(
+        workload_id="corpus/weft/i8_gemm_bias",
+        v2_symbol="int8_gemm",
+        v2_exits=("intent-v2:weft",),
+        cpu_check=lambda env: check_execution(env, True),
+        torch_oracle=False,
+        family="contraction",
+        oracle="intent_bench.workloads.linalg:_oracle",
+        cases=lambda: [Case("M128-N4096-K4096-i8-i32-IME1-1core", dict(m=128, n=4096, k=4096))],
     ),
 }
 
@@ -120,10 +141,22 @@ def _inputs(name, case, seed):
         )
         return (x, wrap_array(offsets), wrap_array(routes), weight)
 
+    if name in ("i8_gemv_bias", "i8_gemm_bias"):
+        m, n, k = p["m"], p["n"], p["k"]
+        return (
+            rng.integers(-128, 128, (m, k), dtype="int8"),
+            rng.integers(-128, 128, (k, n), dtype="int8"),
+            rng.integers(-1024, 1024, (n,), dtype="int32"),
+        )
+
     raise KeyError(name)
 
 
 def _oracle(name, case, data):
+    if name in ("i8_gemv_bias", "i8_gemm_bias"):
+        a, b, bias = (t.detach().cpu().numpy() if hasattr(t, "detach") else np.asarray(t) for t in data)
+        return (a.astype("float64") @ b.astype("float64") + bias.astype("float64")).astype("int32")
+
     import torch
     import torch.nn.functional as F
 
