@@ -3,6 +3,7 @@
 #include "ggml-backend.h"
 #include "ggml-alloc.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -244,8 +245,12 @@ extern "C" void bench_state_output(void *ptr, void *out) {
   ggml_backend_tensor_get(op.state_output,out,0,ggml_nbytes(op.state_output));
 }
 extern "C" double bench_measure(void *ptr, int repeat) {
+  if (repeat <= 0) repeat = 1;
   auto begin=std::chrono::steady_clock::now();
-  for(int i=0;i<repeat;++i)if(bench_run(ptr))return -1;
+  for(int i=0;i<repeat;++i) {
+    if(bench_run(ptr)) return -1;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+  }
   return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count()/repeat;
 }
 extern "C" void bench_destroy(void *ptr) {delete static_cast<Operation*>(ptr);}
