@@ -48,7 +48,6 @@ _ROW_SOFTMAX_TIERS = (
         device_kinds=("mlu",),
         compiler_options={
             "variant": "softmax_approximate_div",
-            "variant_f32": "softmax_f32_approximate_div",
         },
         scoreboard_primary=True,
         note=_SOFTMAX_NOTE,

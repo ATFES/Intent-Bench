@@ -456,14 +456,13 @@ def test_mlu_softmax_approximate_div_tier_and_readme_sync(tmp_path):
     env_def = Environment(device="mlu:0")
     assert resolve_variant_symbol("softmax", "softmax", env=env_def, device="mlu:0") == "softmax"
 
-    # 2. MLU approximate_div tier pairs CNNL with softmax_approximate_div / softmax_f32_approximate_div.
+    # 2. MLU approximate_div tier pairs CNNL with softmax_approximate_div.
     mode_str = "归一化商 fastmath<arcp,afn>；u10 exp，IEEE 次正规数"
     assert infer_semantic_tier(mode_str, "64x1024-float16") == "approximate_div"
     mlu_app_row = {c["implementation"] for c in scoreboard_candidates_for("softmax", device_kind="mlu", tier="approximate_div")}
     assert "cnnl" in mlu_app_row
     env_app = Environment(device="mlu:0", options={"compilerinfra": {"semantic_tier": "approximate_div"}})
     assert resolve_variant_symbol("softmax", "softmax", env=env_app, device="mlu:0") == "softmax_approximate_div"
-    assert resolve_variant_symbol("softmax", "softmax_f32", env=env_app, device="mlu:0") == "softmax_f32_approximate_div"
     assert resolve_variant_symbol("program/softmax", "softmax", env=env_app, device="mlu:0") == "softmax_approximate_div"
 
     # CPU and CUDA candidates remain unchanged.

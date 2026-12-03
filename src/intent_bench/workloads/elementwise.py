@@ -66,7 +66,7 @@ def build(name="softmax"):
             from ..intent_examples import load_intent_examples
 
             ex = load_intent_examples(env)
-            return ex.softmax_f32 if inp[0].dtype == np.float32 else ex.softmax
+            return ex.softmax
 
         impls.update(mlu_rows(name))
         impls.update(v2_registrations(_softmax_def, workload_tag=name))
@@ -76,7 +76,7 @@ def build(name="softmax"):
             from ..intent_examples import load_intent_examples
 
             ex = load_intent_examples(env)
-            return ex.relu_f32 if inp[0].dtype == np.float32 else ex.relu
+            return ex.relu
 
         impls.update(v2_registrations(_relu_def, workload_tag=name))
     return Workload(

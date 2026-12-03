@@ -30,7 +30,7 @@ def prepare(name, impl, case, inputs, env):
 
     examples = load_intent_examples(env)
     fn = (
-        (examples.softmax if inputs[0].dtype == np.float16 else examples.softmax_f32)
+        examples.softmax
         if name == "softmax"
         else examples.rms_norm
     )

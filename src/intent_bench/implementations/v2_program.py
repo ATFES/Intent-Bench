@@ -142,8 +142,6 @@ def resolve_variant_symbol(tag: str, default_symbol: str, *, case=None, env=None
             f"semantic comparison tier {tier_name or ref_num!r} is not registered for {tag} on {device}"
         )
     if st is not None and "variant" in st.compiler_options:
-        if default_symbol.endswith("_f32") and "variant_f32" in st.compiler_options:
-            return str(st.compiler_options["variant_f32"])
         return str(st.compiler_options["variant"])
     return default_symbol
 
@@ -387,13 +385,16 @@ def extract_v2_provenance(
 def _try_allocate_sentinel_outputs(kernel, args, device: str, guard: SentinelGuard):
     if not hasattr(kernel, "args"):
         return None
-    outs = [a for a in kernel.args if a["direction"] == "Out"]
+    signature = kernel.args
+    if getattr(kernel, "generic", False):
+        _, signature = kernel.bound_signature(args)
+    outs = [a for a in signature if a["direction"] == "Out"]
     if not outs:
         return None
     adapter = find_device_adapter(device)
     if adapter is not None and any(not adapter.supports_prebound_dtype(o["dtype"]) for o in outs):
         return None
-    non_outs = [a for a in kernel.args if a["direction"] != "Out"]
+    non_outs = [a for a in signature if a["direction"] != "Out"]
     if len(non_outs) != len(args):
         return None
     dim_map = {}
@@ -518,10 +519,10 @@ def bind_definition(
         mutable_indices = tuple(i for i, a in enumerate(non_outs) if a["direction"] == "InOut")
     original = [(args[i], args[i].clone() if hasattr(args[i], "clone") else args[i].copy()) for i in mutable_indices]
     guard = SentinelGuard()
-    prebound_outputs = _try_allocate_sentinel_outputs(kernel, args, device, guard)
 
     measured = {"artifact_file": options["artifact_file"]} if options.get("artifact_file") else {}
     try:
+        prebound_outputs = _try_allocate_sentinel_outputs(kernel, args, device, guard)
         if prebound_outputs is not None:
             call = kernel.prepare(*args, outputs=prebound_outputs, **measured)
         else:
