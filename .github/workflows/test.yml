@@ -2,9 +2,19 @@ name: test
 on: [push, pull_request]
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  candidate:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/candidate.yml
+    with:
+      workflow: test.yml
+      participants: '3.10 3.12'
   core:
+    needs: candidate
+    if: needs.candidate.outputs.run == 'true'
+    name: ${{ matrix.python }} / ${{ needs.candidate.outputs.stamp }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -22,10 +32,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tianchen-ai/Intent
+          ref: ${{ needs.candidate.outputs.intent }}
           path: Intent
       - uses: actions/checkout@v4
         with:
           repository: Tianchen-ai/compilerinfra
+          ref: ${{ needs.candidate.outputs.infra }}
           path: compilerinfra
       - uses: actions/setup-python@v5
         with:
