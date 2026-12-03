@@ -2,12 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
-
-if TYPE_CHECKING:
-    from .variants import ShapeSemantics
+from typing import Any, Callable, Mapping, Sequence
 
 from compilerinfra_bench import DeviceBusyError, registered_timing_methods
+from .variants import ShapeSemantics
 
 
 class BenchError(RuntimeError):

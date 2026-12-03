@@ -2,9 +2,6 @@
 from dataclasses import dataclass, field, replace
 from typing import Mapping
 
-from .model import Case
-
-
 @dataclass(frozen=True)
 class ShapeSemantics:
     axes: Mapping[str, str]
@@ -32,7 +29,8 @@ def case_variants(primary, spec):
         values = {**params, **changes}
         if values not in seen:
             seen.append(values)
-            yield Case(f"{primary.name}~{label}", values, primary.name, label)
+            yield replace(primary, name=f"{primary.name}~{label}", parameters=values,
+                          primary_case=primary.name, variant=label)
 
     for key, role in spec.axes.items():
         n = params.get(key)
