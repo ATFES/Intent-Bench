@@ -18,6 +18,7 @@ class RunRequest:
     stage: str = "run"
     timeout: float = 300
     oracle_environment: Environment | None = None
+    defer_oracle: bool = False
 
     def __post_init__(self):
         if not self.implementations:
@@ -26,7 +27,7 @@ class RunRequest:
             raise ValueError("baseline must be a selected implementation")
         if self.timeout <= 0:
             raise ValueError("timeout must be positive")
-        if self.kind != "workload" and self.oracle_environment is not None:
+        if self.kind != "workload" and (self.oracle_environment is not None or self.defer_oracle):
             raise ValueError("oracle_environment requires a numerical workload request; "
                              "use workload='program/<name>' with kind='workload' for an author program")
 
@@ -55,4 +56,5 @@ class RunRequest:
         data["cases"] = tuple(data["cases"])
         if data["output"] is not None:
             data["output"] = Path(data["output"])
+        data.setdefault("defer_oracle", False)
         return cls(**data)

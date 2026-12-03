@@ -31,6 +31,13 @@ def bootstrap_worker_process(raw_request: dict) -> None:
     cpus = env.get("cpus")
     if cpus is not None and hasattr(os, "sched_setaffinity"):
         selected = {int(c) for c in cpus}
+        if selected and not selected.issubset(os.sched_getaffinity(0)):
+            try:
+                from weft_core.cpu import bind_cpus
+
+                bind_cpus(sorted(selected))
+            except Exception:
+                pass
         if selected and selected.issubset(os.sched_getaffinity(0)):
             os.sched_setaffinity(0, selected)
 

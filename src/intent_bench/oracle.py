@@ -107,6 +107,30 @@ def validate_request(request, directory, rows):
     return rows
 
 
+def validate_run_directory(directory, oracle_environment, *, timeout=None):
+    """Validate a previously captured `--defer-oracle` run directory against `oracle_environment`."""
+    from .request import RunRequest
+    from .results import read, save
+    from .service import RunOutcome
+
+    directory = Path(directory).resolve()
+    payload = json.loads((directory / "results.json").read_text())
+    if not isinstance(payload, dict) or not isinstance(payload.get("command"), dict):
+        raise ValueError(f"{directory / 'results.json'} does not contain a serialized RunRequest command")
+    raw_cmd = dict(payload["command"])
+    raw_cmd["oracle_environment"] = None
+    raw_cmd["defer_oracle"] = False
+    base_request = RunRequest.read(raw_cmd)
+    req = replace(
+        base_request,
+        oracle_environment=oracle_environment,
+        timeout=timeout if timeout is not None else base_request.timeout,
+    )
+    rows = validate_request(req, directory, read(directory))
+    save(rows, directory, command=req.record())
+    return RunOutcome(rows, directory)
+
+
 def _align_actual(actual, expected):
     """Move result storage to the oracle device, without changing its dtype."""
     import numpy as np
