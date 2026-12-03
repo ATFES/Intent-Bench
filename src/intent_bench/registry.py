@@ -30,6 +30,11 @@ def _populate(suite: SuiteRegistry) -> SuiteRegistry:
         reg_fn = getattr(mod, "register", None)
         if callable(reg_fn):
             reg_fn(suite)
+    from .workloads.semantics import SEMANTICS
+    for name, declaration in suite.items():
+        if name not in SEMANTICS:
+            raise ValueError(f"{declaration.source_file}:{declaration.source_line}: "
+                             f"{name}: missing workload shape semantics")
     return suite
 
 

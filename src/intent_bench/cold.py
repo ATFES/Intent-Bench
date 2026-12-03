@@ -94,12 +94,17 @@ def compiler_events(request):
 
 
 def isolated(request, dispatch):
+    from .engine import assign_speedups
+    from .model import Result
     from .service import RunOutcome
     from .discovery import describe_workload
 
     cases = request.cases or tuple(
         c["name"] for c in describe_workload(request.workload)["cases"]
     )
+    if request.variants:
+        from .service import resolve_workload
+        cases = tuple(f"{c.primary_case}~{c.variant}" for c in resolve_workload(request).cases)
     env = replace(
         request.environment,
         options={**request.environment.options, "fresh_compile_cache": True},
@@ -125,23 +130,10 @@ def isolated(request, dispatch):
                 part = dispatch(task)
                 if len(part.results) != 1:
                     raise RuntimeError(f"{impl} / {case}: worker returned {len(part.results)} rows")
-                group.extend(record(row) for row in part.results)
-            ref = {
-                r["case"]: r.get("median_ms")
-                for r in group
-                if r["implementation"] == request.baseline and r["status"] == "passed"
-            }
-            for r in group:
-                base = ref.get(r["case"])
-                r.update(
-                    baseline=request.baseline,
-                    baseline_ms=base,
-                    speedup=(
-                        base / r["median_ms"]
-                        if base and r.get("median_ms") and r["status"] == "passed"
-                        else None
-                    ),
-                )
-            collected.extend(group)
+                row = Result(**record(part.results[0]))
+                group.append(replace(row, baseline=request.baseline, baseline_ms=None,
+                                     speedup=None, latency_comparison=None))
+            assign_speedups(group, request.baseline)
+            collected.extend(record(row) for row in group)
         save(collected, directory, command=request.record())
         return RunOutcome(collected, directory)

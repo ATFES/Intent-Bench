@@ -17,7 +17,7 @@ class RunOutcome:
     @property
     def exit_code(self):
         return int(any((r.status if isinstance(r, Result) else r["status"]) not in
-                       {"passed", "unchecked", "generated", "compiled", "executed"} for r in self.results))
+                       {"passed", "unchecked", "generated", "compiled", "executed", "unsupported"} for r in self.results))
 
 def run(request: RunRequest):
     from .execution import dispatch_request
@@ -25,6 +25,36 @@ def run(request: RunRequest):
         from .cold import isolated
         return isolated(request, dispatch_request)
     return dispatch_request(request)
+
+def resolve_workload(request):
+    from .loading import load_workload
+    workload = load_workload(request.workload)
+    selectors = set(request.cases)
+    primary_names = {c.name for c in workload.cases}
+    if selectors and (not request.variants or selectors <= primary_names):
+        unknown = selectors - primary_names
+        if unknown:
+            raise ValueError(f"unknown cases: {sorted(unknown)}")
+        workload = replace(workload, cases=[c for c in workload.cases if c.name in selectors])
+        selectors = set()
+    if request.parameters:
+        if workload.parameter_keys is not None and set(request.parameters)-set(workload.parameter_keys):
+            raise ValueError("requested parameters are not exposed by this workload")
+        from .model import Case
+        keys = list(request.parameters)
+        choices = [v if isinstance(v, list) else [v] for v in request.parameters.values()]
+        cases = {}
+        for original in workload.cases:
+            for values in product(*choices):
+                parameters = {**original.parameters, **dict(zip(keys, values))}
+                name = ",".join(f"{k}={v}" for k, v in parameters.items())
+                cases[name] = Case(name, parameters)
+        workload = replace(workload, cases=list(cases.values()))
+    if request.variants:
+        from .variants import select_variants
+        workload = select_variants(workload, selectors)
+    return workload
+
 
 def execute_local(request):
     with run_output(request.environment, request.workload, request.output) as directory:
@@ -45,7 +75,6 @@ def execute_local(request):
             if request.environment.device in {"cpu", "auto"}:
                 if (torch_mod := sys.modules.get("torch")) is not None and request.environment.threads >= 1:
                     torch_mod.set_num_threads(request.environment.threads)
-            from .loading import load_workload
             from .engine import benchmark
             if request.kind == "program":
                 from .mainline import check_program
@@ -54,31 +83,15 @@ def execute_local(request):
                 return RunOutcome(rows, directory)
             if request.kind != "workload":
                 raise ValueError(f"unknown request kind: {request.kind}")
-            workload = load_workload(request.workload)
-            if request.cases:
-                unknown = set(request.cases) - {c.name for c in workload.cases}
-                if unknown:
-                    raise ValueError(f"unknown cases: {sorted(unknown)}")
-                workload = replace(workload, cases=[c for c in workload.cases if c.name in request.cases])
-            if request.parameters:
-                if workload.parameter_keys is not None and set(request.parameters)-set(workload.parameter_keys):
-                    raise ValueError("requested parameters are not exposed by this workload")
-                from .model import Case
-                keys = list(request.parameters)
-                choices = [v if isinstance(v, list) else [v] for v in request.parameters.values()]
-                cases = {}
-                for original in workload.cases:
-                    for values in product(*choices):
-                        parameters = {**original.parameters, **dict(zip(keys, values))}
-                        name = ",".join(f"{k}={v}" for k, v in parameters.items())
-                        cases[name] = Case(name, parameters)
-                workload = replace(workload, cases=list(cases.values()))
+            workload = resolve_workload(request)
             # Keep completed participants when a later native compiler or worker
             # reaches its deadline. This is the same current result, not a log.
             partial = {(case.name, name): Result(workload.name, workload.family,
                         case.name, dict(case.parameters), name, stage="waiting",
                         device=request.environment.device, scope=request.measurement.scope,
-                        baseline=request.baseline)
+                        baseline=request.baseline,
+                        metadata={"variant": case.variant, "primary_case": case.primary_case}
+                        if case.variant is not None else {})
                        for case in workload.cases for name in request.implementations}
             def observe(row):
                 print(f"{workload.name}/{row.case} {row.implementation}: {row.stage}",

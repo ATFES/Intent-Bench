@@ -41,7 +41,7 @@ def run_benchmark(workload: str, implementations: list[str], environment: str | 
                   device: str | None = None, intent_root: str | None = None,
                   compiler: str | None = None, options: dict | None = None,
                   timing: str = 'auto', scope: str = 'operator',
-                  oracle_environment: str | None = None) -> dict:
+                  oracle_environment: str | None = None, variants: bool = False) -> dict:
     """Start an operator comparison using the ordinary bench CLI. Returns a run path immediately.
 
     Choose participants explicitly. Both Intent GPU backends can share one baseline:
@@ -68,7 +68,8 @@ def run_benchmark(workload: str, implementations: list[str], environment: str | 
                               enabled=not check_only)
     return jobs.start(RunRequest(workload, tuple(implementations), env, measurement,
                                 baseline, tuple(cases or ()), parameters or {},
-                                oracle_environment=load_environment(oracle_environment) if oracle_environment else None))
+                                oracle_environment=load_environment(oracle_environment) if oracle_environment else None,
+                                variants=variants))
 
 
 @server.tool()

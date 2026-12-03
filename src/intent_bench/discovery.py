@@ -7,18 +7,24 @@ def list_workloads():
 
 
 def describe_workload(name):
+    from dataclasses import asdict
     from .registry import workloads
     registration = workloads().get(name)
     if registration is not None and "case" in registration.metadata:
         row = dict(registration.metadata)
         row.update(parameter_keys=[], cases=[{'name': row['case'], 'parameters': {}}],
-                   input_description='Retained production profile; dimensions are fixed by this authored case.')
+                   input_description='Retained production profile; --variants probes the declared axes.')
+        from .workloads.semantics import SEMANTICS
+        spec = SEMANTICS[name]
     else:
         from .loading import load_workload
         value = load_workload(name)
+        spec = value.variant_semantics
         row = {'name': value.name, 'family': value.family, 'description': value.description,
                'implementations': list(value.implementations), 'parameter_keys': value.parameter_keys,
                'cases': [{'name': case.name, 'parameters': dict(case.parameters)} for case in value.cases]}
+    if spec:
+        row["variant_semantics"] = asdict(spec)
     descriptions = row.pop('implementation_descriptions', {})
     row['implementation_details'] = [
         {**describe_implementation(item), **({'description': descriptions[item]} if item in descriptions else {})}

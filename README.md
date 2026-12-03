@@ -27,6 +27,10 @@ intent-bench run softmax --env examples/environments/gpu.json --case 64x1024-flo
 
 本地开发修改本仓时，可执行 `python -m pip install -e .` 覆盖为可编辑安装。
 
+`run --variants` 同时运行所选主 case 和它的形状、batch 秩及浮点类型变体。省略此选项时沿用原有 case。可用 `--case '主case~变体名'` 单独复现一行。每个 workload 在 `workloads/semantics.py` 声明各轴的角色、分组单位和供探测的 dtype，`describe` 可查看。输入、oracle 和计时口径沿用该 workload 的定义。
+
+用 `--impl` 同时选择出口和参照，`--baseline` 指定参照。终端、HTML 和 `variants.csv` 显示主 case 与变体各自的加速比；相对伸缩率是参照延迟变化倍数除以出口延迟变化倍数，低于 0.5 表示相对性能损失过半。绝对加速比要求计时方法一致。作者签名拒绝的输入单列为 `unsupported`。
+
 ### MLU370 目标机
 
 MLU370（glibc ≥2.28）复用同一个 `intentdsl` `manylinux_2_28_x86_64` wheel，无需安装 LLVM/MLIR SDK；在已装好 Cambricon NeuWare（默认 `/usr/local/neuware`）与 `torch_mlu` 的环境中直接 `pip` 安装并就地运行：

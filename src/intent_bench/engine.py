@@ -269,7 +269,10 @@ def _benchmark_impl(
 
                 captured = oracle_output / f"case-{case_index}"
                 write_tree(inputs, captured / "inputs")
-                (captured / "case.json").write_text(json.dumps({"name": case.name, "parameters": dict(case.parameters)}))
+                descriptor = {"name": case.name, "parameters": dict(case.parameters)}
+                if case.variant is not None:
+                    descriptor.update(variant=case.variant, primary_case=case.primary_case)
+                (captured / "case.json").write_text(json.dumps(descriptor))
         except Exception as error:
             input_error = error
 
@@ -287,6 +290,7 @@ def _benchmark_impl(
                 case.name,
                 dict(case.parameters),
                 impl.name,
+                device=env.device,
                 scope=settings.scope,
                 baseline=baseline,
                 metadata={
@@ -295,6 +299,8 @@ def _benchmark_impl(
                     "platform": platform.platform(),
                     "controller_machine": platform.node(),
                     "threads": env.threads,
+                    **({"variant": case.variant, "primary_case": case.primary_case}
+                       if case.variant is not None else {}),
                     "compiler": env.compiler,
                 },
             )

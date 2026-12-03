@@ -61,6 +61,8 @@ def main(argv=None):
     run.add_argument("--impl",action="append")
     run.add_argument("--baseline")
     run.add_argument("--case",action="append")
+    run.add_argument("--variants", action="store_true",
+                     help="Measure the primary case and its shape, rank and dtype probes")
     run.add_argument("--param",action="append",default=[])
     run.add_argument("--check-only",action="store_true")
     run.add_argument("--oracle-env",help="Run the existing correctness oracle on transported actual inputs/results")
@@ -237,7 +239,8 @@ def main(argv=None):
         parser.error("run requires a workload and explicit --impl")
     outcome = execute(RunRequest(args.workload,selected,env,settings,args.baseline,
         tuple(args.case or ()),dict(_assignment(item) for item in args.param),args.seed,args.output,
-        timeout=args.timeout,oracle_environment=oracle_env,defer_oracle=bool(args.defer_oracle)))
+        timeout=args.timeout,oracle_environment=oracle_env,defer_oracle=bool(args.defer_oracle),
+        variants=args.variants))
     print(results.table(outcome.results))
     print(f"Results: {outcome.directory}")
     return outcome.exit_code

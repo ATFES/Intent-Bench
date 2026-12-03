@@ -14,7 +14,7 @@ from compilerinfra_bench import (
 )
 
 from ..exits import resolve_backend_device, v2_exit_names
-from ..model import Implementation, PreparedCall
+from ..model import Implementation, PreparedCall, UnsupportedSignature
 
 
 CATALOG = {"rotary_embedding_equivalent_index", "qkv_projection", "selective_state_scan"}
@@ -128,7 +128,7 @@ def resolve_variant_symbol(tag: str, default_symbol: str, *, case=None, env=None
     options = (env.options.get("compilerinfra", {}) if env is not None else {}) or {}
     tier_name = options.get("semantic_tier")
     ref_num = options.get("reference_numerics")
-    case_name = getattr(case, "name", None)
+    case_name = getattr(case, "primary_case", None) or getattr(case, "name", None)
     dev_kind = device.rsplit("/", 1)[-1].split(":", 1)[0]
     st = providers().resolve_semantic_tier(
         tag,
@@ -450,6 +450,45 @@ def bind(name, backend, args, env, device):
     )
 
 
+def _view_rejection(kernel, definition, args, error):
+    message = str(error).splitlines()[0] if str(error) else ""
+    binder_rejected = isinstance(error, ValueError) and message.startswith(
+        ("invalid view for ", "inconsistent dimension "))
+    rank_error = isinstance(error.__cause__, IndexError)
+    if not binder_rejected and not rank_error:
+        return None
+    signatures = []
+    if hasattr(kernel, "args"):
+        formals = (a for a in kernel.args if a["direction"] != "Out")
+        signatures.append([(a["name"], v, a) for a, v in zip(formals, args)])
+    elif hasattr(definition, "steps"):
+        # A program may query an input dimension to allocate workspace before
+        # its member kernel gets to bind that same input. Read the declared
+        # member signature for directly forwarded arguments.
+        actual = definition.signature.bind_partial(*args).arguments
+        for step in definition.steps:
+            if step[0] != "call":
+                continue
+            signatures.append([(slot, actual[slot], spec)
+                               for slot, spec in zip(step[2], kernel.kernels[step[1]].args)
+                               if isinstance(slot, str) and slot in actual])
+    inspect = kernel.compiler.runtime("kir", "binding.views").inspect
+    for inputs in signatures:
+        dimensions = {}
+        for name, value, spec in inputs:
+            if spec["direction"] in {"Out", "Scalar"} or not hasattr(value, "shape"):
+                continue
+            view = inspect(value)
+            axes = tuple(spec["dims"])
+            wrong_rank = len(view.shape) != len(axes)
+            wrong_shape = any(size != (axis if isinstance(axis, int) else dimensions.setdefault(axis, size))
+                              for axis, size in zip(axes, view.shape))
+            dtype = "i64" if spec["dtype"] == "index" else spec["dtype"]
+            if wrong_rank or (binder_rejected and (view.dtype != dtype or wrong_shape)):
+                return f"{name}: expected {spec['dtype']}{axes}, got {value.dtype}{tuple(value.shape)}; {error}"
+    return None
+
+
 def bind_definition(
     definition,
     backend: str,
@@ -490,6 +529,11 @@ def bind_definition(
     except (FileNotFoundError, ImportError, ModuleNotFoundError):
         raise
     except Exception as exc:
+        # Only translate a rejection from Intent's view binder. Native
+        # legalization failures and numerical mismatches keep their own status.
+        reason = _view_rejection(kernel, definition, args, exc)
+        if reason is not None:
+            raise UnsupportedSignature(f"{author_program or definition.name}: {reason}") from exc
         if not getattr(exc, "stage", None) and not getattr(exc, "status", None):
             try:
                 exc.stage = "compile"

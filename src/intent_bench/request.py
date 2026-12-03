@@ -19,6 +19,7 @@ class RunRequest:
     timeout: float = 300
     oracle_environment: Environment | None = None
     defer_oracle: bool = False
+    variants: bool = False
 
     def __post_init__(self):
         if not self.implementations:
@@ -33,6 +34,8 @@ class RunRequest:
 
     def record(self):
         value = asdict(self)
+        if not self.variants:
+            value.pop("variants")
         for environment in (value["environment"], value["oracle_environment"]):
             if environment is not None:
                 for name in ("intent_root", "output_root"):

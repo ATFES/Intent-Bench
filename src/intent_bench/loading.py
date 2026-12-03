@@ -43,6 +43,8 @@ def load_workload(name):
     from .registry import workloads
     registration = workloads().get(name)
     if registration is not None:
-        return registration.build()
+        from .workloads.semantics import SEMANTICS
+        from dataclasses import replace
+        return replace(registration.build(), variant_semantics=SEMANTICS[name])
     value = load(name)
     return value() if callable(value) else value

@@ -14,6 +14,53 @@ def record(value):
     return asdict(value) if is_dataclass(value) else value
 
 
+def variant_comparisons(rows):
+    """Compare each case with its own primary and named performance reference."""
+    def context(r):
+        meta = r.get("metadata", {})
+        return (r.get("device"), r.get("scope"), meta.get("machine"),
+                meta.get("threads"), meta.get("cache_policy"))
+
+    catalog = {(r["workload"], r["case"], r["implementation"], context(r)): r for r in rows}
+
+    def timing_key(r):
+        meta = r.get("metadata", {})
+        return (r.get("method"), meta.get("timing_boundary"), meta.get("measurement_contract"))
+
+    def checked(r):
+        return r and r.get("status") == r.get("correctness") == "passed" and r.get("median_ms")
+
+    comparisons = []
+    for r in rows:
+        meta = r.get("metadata", {})
+        variant = meta.get("variant")
+        if not variant or variant == "primary" or r["implementation"] == r.get("baseline"):
+            continue
+        workload, impl = r["workload"], r["implementation"]
+        primary = meta["primary_case"]
+        group = context(r)
+        base = catalog.get((workload, primary, impl, group))
+        reference = r.get("baseline")
+        ref_base = catalog.get((workload, primary, reference, group))
+        ref_variant = catalog.get((workload, r["case"], reference, group))
+        speed, primary_speed, relative = None, None, None
+        if checked(base) and base.get("baseline") == reference:
+            primary_speed = base.get("speedup")
+        if checked(r):
+            speed = r.get("speedup")
+        if (all(checked(x) for x in (base, r, ref_base, ref_variant))
+                and timing_key(base) == timing_key(r) and timing_key(ref_base) == timing_key(ref_variant)
+                and base.get("baseline") == reference and r["scope"] == "operator"
+                and not reference.startswith("reference:")):
+            relative = ((ref_variant["median_ms"] / ref_base["median_ms"]) /
+                        (r["median_ms"] / base["median_ms"]))
+        comparisons.append(dict(workload=workload, primary=primary, variant=variant,
+                                implementation=impl, reference=reference, status=r["status"],
+                                primary_speedup=primary_speed, variant_speedup=speed,
+                                relative_scaling=relative))
+    return comparisons
+
+
 def save(results, directory=None, *, command=None):
     if directory is None:
         configured = os.environ.get("INTENT_BENCH_RUN_DIR")
@@ -41,6 +88,14 @@ def save(results, directory=None, *, command=None):
             values["cache"] = row.get("metadata", {}).get("cache_policy", "unspecified")
             writer.writerow(values)
     write_html(rows, directory / "report.html", source=directory / "results.json")
+    comparisons = variant_comparisons(rows)
+    if comparisons:
+        with (directory / "variants.csv").open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(comparisons[0]))
+            writer.writeheader()
+            writer.writerows(comparisons)
+    else:
+        (directory / "variants.csv").unlink(missing_ok=True)
     return directory
 
 
@@ -123,6 +178,13 @@ def table(results):
             scaling = (row.get("metadata") or {}).get("size_scaling")
             if isinstance(scaling, dict) and scaling.get("flagged"):
                 lines.append("  size_scaling: " + scaling.get("note", ""))
+    comparisons = variant_comparisons(materialized)
+    if comparisons:
+        lines.append("workload / primary | variant | implementation | status | reference | primary speedup | variant speedup | relative scaling")
+        for v in comparisons:
+            lines.append(" | ".join([f"{v['workload']} / {v['primary']}", v["variant"], v["implementation"],
+                                     v["status"], v["reference"] or "—", _number(v["primary_speedup"]),
+                                     _number(v["variant_speedup"]), _number(v["relative_scaling"])]))
     return "\n".join(lines)
 
 
@@ -199,6 +261,15 @@ def write_html(results, path, *, source=None):
                         "</h2><table><thead><tr>" + "".join("<th>" + esc(c) + "</th>" for c in columns) +
                         "</tr></thead><tbody>" + "".join(body) + "</tbody></table></section>")
     Path(path).parent.mkdir(parents=True, exist_ok=True)
+    comparisons = variant_comparisons([record(r) for r in results])
+    if comparisons:
+        sections.insert(0, "<section><h2>Shape variants</h2><p>Relative scaling = change in reference latency / "
+                        "change in implementation latency. Below 0.5 means relative performance more than halved. "
+                        "Absolute speedups require matched timing methods.</p><table><thead><tr>"
+                        + "".join("<th>" + esc(k) + "</th>" for k in comparisons[0])
+                        + "</tr></thead><tbody>" + "".join("<tr>" + "".join(
+                            "<td>" + esc(_number(v) if v is None or isinstance(v, float) else v) + "</td>"
+                            for v in row.values()) + "</tr>" for row in comparisons) + "</tbody></table></section>")
     source_link = ""
     if source is not None:
         from urllib.parse import quote

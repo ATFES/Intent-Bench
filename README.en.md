@@ -29,6 +29,10 @@ intent-bench run softmax --env examples/environments/gpu.json --case 64x1024-flo
 
 When developing `Intent-Bench` locally, run `python -m pip install -e .` for an editable install.
 
+Add `--variants` to a run to probe the selected cases along their declared batch, feature and reduction axes, batch ranks and floating types. The default command runs the original cases. Use `describe` to inspect the declarations or `--case 'primary~variant'` to reproduce one row. Inputs, oracle and numerical checks come from the same workload.
+
+Select both participants with `--impl` and name the reference with `--baseline`. The terminal, HTML report and `variants.csv` show primary and variant speedups. Relative scaling divides the reference's latency change by the implementation's latency change. Values below 0.5 indicate a drop of more than half in relative performance. Absolute speedups require matching timing methods. Inputs rejected by the author's signature appear as `unsupported`.
+
 ### MLU370 hosts
 
 MLU370 hosts (glibc ≥2.28) install the exact same `intentdsl` `manylinux_2_28_x86_64` wheel without an LLVM/MLIR SDK; with Cambricon NeuWare (`/usr/local/neuware`) and `torch_mlu` installed on the host, install via `pip` and run in-place:

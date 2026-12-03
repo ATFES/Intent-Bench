@@ -30,17 +30,26 @@ def run_suite(args,environment,measurement,implementations,*,oracle_environment=
     providers = _build_suites(environment)[args.suite]
     prefixes = ("intent-v2",)
     target_names = {prefix + ":" + p for prefix in prefixes for p in providers}
-    selected = [entry.metadata for entry in workloads().values()
+    selected = [entry for entry in workloads().values()
                 if any(t in entry.metadata["implementations"] for t in target_names)]
     root = destination(environment,"suites/"+args.suite,args.output)
     rows = []
-    for index,item in enumerate(selected):
+    variants = getattr(args, "variants", False)
+    for index,entry in enumerate(selected):
+        item = entry.metadata
         participants = implementations or tuple(name for name in item["implementations"]
                                                 if name in target_names)
-        outcome = run(RunRequest(item["name"],participants,environment,measurement,args.baseline,
+        baseline = args.baseline
+        if variants and not implementations:
+            if baseline is None:
+                baseline = next((ref for ref in (entry.default_baseline, "torch", "inductor")
+                                 if ref in item["implementations"]), None)
+            if baseline is not None and baseline not in participants:
+                participants = (baseline, *participants)
+        outcome = run(RunRequest(item["name"],participants,environment,measurement,baseline,
             tuple(args.case or ()),{},args.seed,root/"cases"/item["name"],timeout=args.timeout,
-            oracle_environment=oracle_environment))
+            oracle_environment=oracle_environment, variants=variants))
         rows.extend(outcome.results)
         save(rows,root,command={"suite":args.suite})
         print(f"{index+1}/{len(selected)} {item['name']}",flush=True)
-    return int(any((r.status if hasattr(r,"status") else r["status"]) not in {"passed","unchecked"} for r in rows))
+    return int(any((r.status if hasattr(r,"status") else r["status"]) not in {"passed","unchecked","unsupported"} for r in rows))
