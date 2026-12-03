@@ -32,9 +32,9 @@ def _resolve_causal_attention_f32(symbol: str, env):
 
     import intentdsl as I
 
-    T = I.DType("T", floating=True, default=I.f32)
+    T = I.DType("T", floating=True)
 
-    @I.kernel
+    @I.kernel(dtype_defaults={"T": I.f32})
     def causal_attention_f32(
         q: I.In[T, ("B", "Q", "D")],
         k: I.In[T, ("B", "K", "D")],

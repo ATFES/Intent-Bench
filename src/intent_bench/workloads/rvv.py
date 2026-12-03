@@ -53,10 +53,10 @@ def _resolve_rvv_v2_definition(symbol: str, env):
 
     import intentdsl as I
 
-    T = I.DType("T", floating=True, default=I.f32)
+    T = I.DType("T", floating=True)
     if symbol == "rvv_linear":
 
-        @I.kernel
+        @I.kernel(dtype_defaults={"T": I.f32})
         def rvv_linear(
             x: I.In[T, ("M", "K")],
             w: I.In[T, ("N", "K")],
@@ -68,7 +68,7 @@ def _resolve_rvv_v2_definition(symbol: str, env):
 
     if symbol == "rvv_rms_norm":
 
-        @I.kernel
+        @I.kernel(dtype_defaults={"T": I.f32})
         def rvv_rms_norm(
             x: I.In[T, ("M", "N")],
             out: I.Out[T, ("M", "N")],
