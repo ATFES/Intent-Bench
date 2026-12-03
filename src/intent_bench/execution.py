@@ -1,4 +1,5 @@
 """Local bounded-worker execution; remote SSH transport and cross-process RPC are removed."""
+from contextlib import ExitStack
 from dataclasses import replace
 import json
 import os
@@ -8,7 +9,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
+
+from compilerinfra_bench import acquire_device_lock, device_lock_path
 
 
 _NO_REMOTE_MSG = (
@@ -49,25 +53,34 @@ class Workspace:
     def fetch(self, name, destination):
         shutil.copytree(self.local / name, destination, dirs_exist_ok=True)
 
-    def run(self, arguments, *, timeout, log, environment=None, cpu_affinity=None):
+    def run(self, arguments, *, timeout, log, environment=None, cpu_affinity=None, device=None):
         """Bound the local worker process and its descendants."""
         preexec = None
         if cpu_affinity is not None and hasattr(os, "sched_setaffinity"):
             selected = {int(c) for c in cpu_affinity}
             if selected and selected.issubset(os.sched_getaffinity(0)):
                 preexec = lambda: os.sched_setaffinity(0, selected)
-        with Path(log).open("w") as stream:
+        with Path(log).open("w") as stream, ExitStack() as reservation:
+            if device and device.split(":", 1)[0] == "cuda":
+                # The timing window in the child recognizes locks held by an ancestor.
+                # Queue before starting the bounded worker, so waiting cannot eat its budget.
+                started = time.monotonic()
+                print(f"waiting for {device_lock_path(device)}", file=stream, flush=True)
+                reservation.enter_context(acquire_device_lock(device))
+                print(f"device acquired after {time.monotonic() - started:.3f}s", file=stream, flush=True)
+            print(f"starting worker (timeout {timeout:g}s)", file=stream, flush=True)
             process = self.start(
                 arguments,
                 stdout=stream,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                env=environment,
+                env={**(os.environ if environment is None else environment), "PYTHONUNBUFFERED": "1"},
                 **({"preexec_fn": preexec} if preexec is not None else {}),
             )
             try:
                 return process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
+                print(f"worker timed out after {timeout:g}s", file=stream, flush=True)
                 os.killpg(process.pid, signal.SIGTERM)
                 try:
                     process.wait(timeout=5)
@@ -133,6 +146,7 @@ def dispatch_request(request):
                 log=output / "worker.log",
                 environment=worker_env,
                 cpu_affinity=local_env.cpus,
+                device=local_env.device if request.kind == "workload" or request.stage == "run" else None,
             )
             try:
                 workspace.fetch("output", output)

@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 from itertools import product
 from pathlib import Path
+import sys
 import traceback
 from .model import Result
 from .request import RunRequest
@@ -42,7 +43,6 @@ def execute_local(request):
                     raise ValueError("requested CPUs must be a nonempty subset of this worker's allowed CPU set")
                 os.sched_setaffinity(0, selected)
             if request.environment.device in {"cpu", "auto"}:
-                import sys
                 if (torch_mod := sys.modules.get("torch")) is not None and request.environment.threads >= 1:
                     torch_mod.set_num_threads(request.environment.threads)
             from .loading import load_workload
@@ -81,6 +81,8 @@ def execute_local(request):
                         baseline=request.baseline)
                        for case in workload.cases for name in request.implementations}
             def observe(row):
+                print(f"{workload.name}/{row.case} {row.implementation}: {row.stage}",
+                      file=sys.stderr, flush=True)
                 partial[row.case, row.implementation] = row
                 save(list(partial.values()), directory, command=request.record())
             save(list(partial.values()), directory, command=request.record())

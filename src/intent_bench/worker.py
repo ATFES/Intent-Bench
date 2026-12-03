@@ -4,9 +4,11 @@ Thread environment variables and CPU affinity are applied using stdlib-only
 primitives before importing any scientific or compiler runtime (torch, oneDNN,
 numpy, or triton-weft), matching torch.utils.benchmark and pyperf worker rules.
 """
+import faulthandler
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 
 _CPU_THREAD_ENV_VARS = (
@@ -43,13 +45,18 @@ def bootstrap_worker_process(raw_request: dict) -> None:
 
 
 def main():
+    faulthandler.register(signal.SIGTERM, chain=True)
     raw = json.loads(Path(sys.argv[1]).read_text())
     bootstrap_worker_process(raw)
     from .request import RunRequest
     from .service import execute_local
 
     request = RunRequest.read(raw)
-    return execute_local(request).exit_code
+    outcome = execute_local(request)
+    for row in outcome.results:
+        if row.error:
+            print(row.traceback or row.error, file=sys.stderr, flush=True)
+    return outcome.exit_code
 
 
 if __name__ == "__main__":

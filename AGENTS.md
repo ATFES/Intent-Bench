@@ -27,6 +27,7 @@ compilerinfra-dev --workspace ../compilerinfra/projects/intentdsl bench-describe
   ```
 - **运行输出**：默认根目录为 XDG 路径 `${XDG_STATE_HOME:-~/.local/state}/intent-bench`（可用 `INTENT_BENCH_OUTPUT_ROOT` 覆盖）。每次运行独立写入 `runs/<id>/`，并通过原子替换将 `latest` 软链接指向最新一次运行，不删除历史结果；里程碑计分板 CSV 存于 `results/<ver>/`。
 - **设备锁与提交检查**：计时窗口由 `compilerinfra-bench` 设备层自动持锁 `/tmp/compilerinfra-<device>.lock`（CPU 统一为 `cpu`，CUDA/MLU 为 `cuda-0`、`mlu-0` 等）。不修改编译器算法或放宽容差以迁就测试；启用 `.githooks/pre-push`（`git config core.hooksPath .githooks`），未经授权不执行 `git push`。
+- 显式选择 CUDA 设备运行时，控制进程先排队取锁，再启动计时限额内的 worker。`worker.log` 记录取锁耗时、执行阶段和超时调用栈。
 
 ## 数值正确
 

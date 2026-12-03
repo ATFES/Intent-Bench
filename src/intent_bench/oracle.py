@@ -62,6 +62,7 @@ def validate_request(request, directory, rows):
                 "PYTHONDONTWRITEBYTECODE": "1",
             },
             cpu_affinity=local.cpus,
+            device=local.device,
         )
         workspace.fetch("validation", directory / "artifacts/oracle-validation")
         if code:
