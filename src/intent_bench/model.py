@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+
+if TYPE_CHECKING:
+    from .variants import ShapeSemantics
 
 from compilerinfra_bench import DeviceBusyError, registered_timing_methods
 
@@ -23,6 +26,10 @@ class ImplementationMissing(BenchError):
     status = "implementation_missing"
 
 
+class UnsupportedSignature(BenchError):
+    status = "unsupported"
+
+
 class DeviceBusy(BenchError, DeviceBusyError):
     status = "skipped_busy"
 
@@ -31,6 +38,8 @@ class DeviceBusy(BenchError, DeviceBusyError):
 class Case:
     name: str
     parameters: Mapping[str, Any] = field(default_factory=dict)
+    primary_case: str | None = None
+    variant: str | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +143,7 @@ class Workload:
     parameter_keys: tuple[str, ...] | None = None
     materialized_inputs: bool = True
     prepare_inputs: Callable[[Case, Any, Environment], Any] | None = None
+    variant_semantics: ShapeSemantics | None = None
 
     def __post_init__(self):
         names = [case.name for case in self.cases]

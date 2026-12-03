@@ -16,6 +16,7 @@ _EXPORTS = {
     "Measurement": (".model", "Measurement"),
     "PreparedCall": (".model", "PreparedCall"),
     "Workload": (".model", "Workload"),
+    "ShapeSemantics": (".variants", "ShapeSemantics"),
     "BenchError": (".model", "BenchError"),
     "ExpressionGap": (".model", "ExpressionGap"),
     "EnvironmentUnavailable": (".model", "EnvironmentUnavailable"),
