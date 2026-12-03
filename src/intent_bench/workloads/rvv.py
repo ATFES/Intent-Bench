@@ -8,9 +8,9 @@ from ..model import Case, Implementation, Workload
 from ..providers import provider_implementations
 
 V2_SYMBOLS = {
-    "gemm": "linear_f32",
+    "gemm": "rvv_linear",
     "q4_projection": "q4_projection_batched",
-    "rms_norm": "rms_norm_f32",
+    "rms_norm": "rvv_rms_norm",
     "q4_dot": "q4_dot",
     "q8_quantize": "q8_quantize",
 }
@@ -53,33 +53,34 @@ def _resolve_rvv_v2_definition(symbol: str, env):
 
     import intentdsl as I
 
-    if symbol == "linear_f32":
+    T = I.DType("T", floating=True, default=I.f32)
+    if symbol == "rvv_linear":
 
         @I.kernel
-        def linear_f32(
-            x: I.In[I.f32, ("M", "K")],
-            w: I.In[I.f32, ("N", "K")],
-            out: I.Out[I.f32, ("M", "N")],
+        def rvv_linear(
+            x: I.In[T, ("M", "K")],
+            w: I.In[T, ("N", "K")],
+            out: I.Out[T, ("M", "N")],
         ):
-            out[:, :] = I.contract(x[:, :], w[:, :], axes=((1,), (1,)), acc=I.f32)
+            out[:, :] = I.cast(I.contract(x[:, :], w[:, :], axes=((1,), (1,)), acc=I.f32), T)
 
-        return linear_f32
+        return rvv_linear
 
-    if symbol == "rms_norm_f32":
+    if symbol == "rvv_rms_norm":
 
         @I.kernel
-        def rms_norm_f32(
-            x: I.In[I.f32, ("M", "N")],
-            out: I.Out[I.f32, ("M", "N")],
+        def rvv_rms_norm(
+            x: I.In[T, ("M", "N")],
+            out: I.Out[T, ("M", "N")],
             inv_c: I.f32,
             eps: I.f32,
         ):
             for r in I.parallel(x.dim(0)):
-                u = x[r, :]
+                u = I.cast(x[r, :], I.f32)
                 s = I.sum(u * u, axis=0, acc=I.f32)
-                out[r, :] = u * I.rsqrt(s * inv_c + eps)
+                out[r, :] = I.cast(u * I.rsqrt(s * inv_c + eps), T)
 
-        return rms_norm_f32
+        return rvv_rms_norm
 
     if symbol not in {"q8_quantize", "q4_dot", "q4_projection_batched"}:
         raise AttributeError(f"Intent examples package does not define {symbol!r}")
@@ -234,7 +235,10 @@ def build(name):
     elif name == "rms_norm":
         oracle = lambda case, x: x[1] / np.sqrt((x[1] ** 2).mean(-1, keepdims=True) + 1e-5)
     elif name == "gemm":
-        oracle = lambda case, x: x[1] @ x[0].T
+        def oracle(case, x):
+            weights, activations = x
+            acc = np.result_type(np.float32, activations.dtype) if activations.dtype.name != "bfloat16" else np.float32
+            return (activations.astype(acc) @ weights.astype(acc).T).astype(activations.dtype)
     else:
         oracle = Implementation("dequantized_scalar_oracle", prepare_oracle)
 

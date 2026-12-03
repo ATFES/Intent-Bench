@@ -32,12 +32,14 @@ def _resolve_causal_attention_f32(symbol: str, env):
 
     import intentdsl as I
 
+    T = I.DType("T", floating=True, default=I.f32)
+
     @I.kernel
     def causal_attention_f32(
-        q: I.In[I.f32, ("B", "Q", "D")],
-        k: I.In[I.f32, ("B", "K", "D")],
-        v: I.In[I.f32, ("B", "K", "DV")],
-        y: I.Out[I.f32, ("B", "Q", "DV")],
+        q: I.In[T, ("B", "Q", "D")],
+        k: I.In[T, ("B", "K", "D")],
+        v: I.In[T, ("B", "K", "DV")],
+        y: I.Out[T, ("B", "Q", "DV")],
         scale: I.f32,
     ):
         for b in I.parallel(q.dim(0)):
@@ -50,8 +52,8 @@ def _resolve_causal_attention_f32(symbol: str, env):
             peak = I.reduce(masked, axis=1, combine=I.max_num, init=-I.inf)
             weights = I.select(valid, I.exp(scores - peak[:, None]), 0.0)
             mass = I.sum(weights, axis=1)
-            numerator = I.matmul(weights, v[b, :, :], acc=I.f32)
-            y[b, :, :] = numerator / mass[:, None]
+            numerator = I.matmul(weights, I.cast(v[b, :, :], I.f32), acc=I.f32)
+            y[b, :, :] = I.cast(numerator / mass[:, None], T)
 
     return causal_attention_f32
 
@@ -242,6 +244,9 @@ def _inputs(name, case, seed):
         k = f16_tensor(rng, shape, 0.5)
         v = f16_tensor(rng, shape, 0.5)
         dy = f16_tensor(rng, shape, 0.05)
+        from ._variant_inputs import cast_primary
+        # The saved output and LSE must belong to this forward specialization.
+        q, k, v, dy = cast_primary((q, k, v, dy), "float16", p.get("dtype", "float16"))
         scale = q.shape[-1] ** -0.5
         if has_torch():
             from ..references.pytorch_cpu import causal_attention_with_log2_lse
@@ -257,7 +262,7 @@ def _inputs(name, case, seed):
         unnorm = np.exp2(scores - peak)
         denom = np.sum(unnorm, axis=-1, keepdims=True)
         logs_np = (peak + np.log2(denom)).squeeze(-1).astype(np.float32)
-        out_np = np.matmul(unnorm / denom, vf).astype(np.float16)
+        out_np = np.matmul(unnorm / denom, vf).astype(q.dtype)
         return (q, k, v, wrap_array(out_np), dy, wrap_array(logs_np), scale)
     if name in ("causal_attention_f32", "causal_linear_attention_f32"):
         b, s, d = p["batch"], p["seq"], p["head_dim"]

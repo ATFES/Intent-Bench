@@ -898,11 +898,13 @@ def adafactor(gradient, parameter, row_state, column_state, row_mean, decay, lea
 
 def adamw(gradient, parameter, first_moment, second_moment, learning_rate,
           beta1, beta2, bias_correction1, bias_correction2, epsilon, weight_decay):
-    first = beta1 * first_moment + (1.0 - beta1) * gradient
-    second = beta2 * second_moment + (1.0 - beta2) * gradient * gradient
+    acc = torch.float64 if gradient.dtype == torch.float64 else torch.float32
+    grad = gradient.to(acc)
+    first = beta1 * first_moment.to(acc) + (1.0 - beta1) * grad
+    second = beta2 * second_moment.to(acc) + (1.0 - beta2) * grad * grad
     denominator = torch.sqrt(second / bias_correction2) + epsilon
-    update = (first / bias_correction1) / denominator + weight_decay * parameter
-    parameter.copy_(parameter - learning_rate * update)
+    update = (first / bias_correction1) / denominator + weight_decay * parameter.to(acc)
+    parameter.copy_(parameter.to(acc) - learning_rate * update)
     first_moment.copy_(first)
     second_moment.copy_(second)
     return parameter, first_moment, second_moment
@@ -1255,7 +1257,7 @@ def causal_attention_f32(q, k, v, scale):
 def causal_linear_attention_f32(q, k, v):
     output, final = linear_attention_forward(
         q.unsqueeze(2), k.unsqueeze(2), v.unsqueeze(2), 1.0)
-    return output.squeeze(2), final.squeeze(1)
+    return output.squeeze(2).to(v.dtype), final.squeeze(1)
 
 
 def linear_attention_forward(q, k, v, scale):

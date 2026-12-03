@@ -452,6 +452,15 @@ def bind(name, backend, args, env, device):
 
 
 def _view_rejection(kernel, definition, args, error):
+    try:
+        from intentdsl.signature import SignatureMismatch
+    except ImportError:
+        SignatureMismatch = ()
+    rejection = error
+    while rejection is not None:
+        if isinstance(rejection, SignatureMismatch):
+            return str(error)
+        rejection = rejection.__cause__
     message = str(error).splitlines()[0] if str(error) else ""
     binder_rejected = isinstance(error, ValueError) and message.startswith(
         ("invalid view for ", "inconsistent dimension "))

@@ -89,7 +89,8 @@ def prepare(name, implementation, arguments, environment):
             # Constants in this program are FP32. Keep them on device so
             # (1 - beta) rounds in FP32 and TensorIterator does not turn a
             # wrapped CPU scalar divisor into a host-computed reciprocal.
-            values = arguments[:4] + tuple(x.new_tensor(v) for v in arguments[4:])
+            values = arguments[:4] + tuple(torch.tensor(v, device=x.device, dtype=torch.float32)
+                                           for v in arguments[4:])
             run = lambda: cpu_runtime.adamw(*values)
         else:
             gradient, parameter, first, second, lr, beta1, beta2, correction1, correction2, eps, decay = arguments
