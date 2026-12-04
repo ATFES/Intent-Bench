@@ -245,8 +245,23 @@ def compare(before, after):
 
 
 def _variant_groups(comparisons):
-    for limited, title in ((False, "Shape variants"), (True, "Reference overhead or timer resolution")):
-        group = [v for v in comparisons if v["overhead_dominated"] == limited]
+    groups = {
+        "Shape variants": [],
+        "Reference overhead or timer resolution": [],
+        "Reference floor unavailable": [],
+        "No comparable timing": [],
+    }
+    for row in comparisons:
+        if row["relative_scaling"] is None:
+            title = "No comparable timing"
+        elif row["reference_floor_us"] is None:
+            title = "Reference floor unavailable"
+        elif row["overhead_dominated"]:
+            title = "Reference overhead or timer resolution"
+        else:
+            title = "Shape variants"
+        groups[title].append(row)
+    for title, group in groups.items():
         if group:
             yield title, group
 
