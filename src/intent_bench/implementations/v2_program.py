@@ -199,7 +199,7 @@ def author_arguments(values, device):
             raw = torch.from_numpy(x.data.copy()).reshape(x.shape)
             raw = raw if device == "cpu" else transfer_to_device(raw, device)
             return raw.view(dt)
-        cpu_tensor = torch.frombuffer(bytearray(x.data.tobytes()), dtype=dt).reshape(x.shape).clone()
+        cpu_tensor = x.to_torch_cpu(dt)
         return cpu_tensor if device == "cpu" else transfer_to_device(cpu_tensor, device)
 
     return [transfer(x) for x in args_in]

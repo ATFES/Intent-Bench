@@ -71,6 +71,14 @@ class ProgramInput:
     dtype: str
     shape: tuple[int, ...]
 
+    def to_torch_cpu(self, dtype):
+        """Own a typed copy of this byte buffer, including an empty tensor."""
+        import torch
+
+        if self.data.nbytes == 0 and 0 in self.shape:
+            return torch.empty(self.shape, dtype=dtype, device="cpu")
+        return torch.frombuffer(bytearray(self.data.tobytes()), dtype=dtype).reshape(self.shape).clone()
+
     def to_numpy(self) -> np.ndarray:
         if self.dtype in _STD_NUMPY_DTYPES:
             return np.frombuffer(self.data, dtype=_STD_NUMPY_DTYPES[self.dtype]).reshape(self.shape).copy()

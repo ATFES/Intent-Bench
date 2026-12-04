@@ -209,8 +209,7 @@ def prepare_program_reference(name, values, env, implementation="torch", *, allo
         if value.dtype in {"f8e4m3fn", "f8e5m2"}:
             raw = torch.from_numpy(value.data.copy()).reshape(value.shape).to(device)
             return raw.view(dt)
-        cpu_t = torch.frombuffer(bytearray(value.data.tobytes()), dtype=dt).reshape(value.shape).clone()
-        return cpu_t.to(device)
+        return value.to_torch_cpu(dt).to(device)
 
     arguments = tuple(to_tensor(v) for v in values["arguments"])
     mutable = MUTABLE_INPUT_INDICES.get(name, ())
